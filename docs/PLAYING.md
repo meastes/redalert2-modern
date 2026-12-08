@@ -2,7 +2,8 @@
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-RA2 runs Red Alert 2 and Yuri's Revenge natively on the Mac, on Windows and on iPhone/iPad. RA2 includes no game
+RA2 runs Red Alert 2 and Yuri's Revenge natively on the Mac, on Windows and on iPhone/iPad, and (built from source)
+on Linux. RA2 includes no game
 data. It reads the files of a copy of the game you own. This guide covers getting a supported copy, pointing RA2 at
 it on each platform, and opening the downloads, which are not signed by Apple or Microsoft. The release is a
 **preview**: read the known issues at the end.
@@ -69,6 +70,7 @@ RA2 never changes the game folder. Its own files are kept here:
 | --- | --- | --- |
 | Mac | `~/Library/Application Support/RA2Native` | `~/Library/Logs/RA2Native` |
 | Windows | `%APPDATA%\RA2Native` | `%LOCALAPPDATA%\RA2Native\Logs` |
+| Linux | `~/.config/RA2Native` (settings), `~/.local/share/RA2Native` (saved games) | `~/.local/state/RA2Native/Logs` |
 
 To choose another game folder later, quit RA2, delete the `settings` file in that folder and start RA2 again.
 
@@ -132,7 +134,34 @@ RA2 needs 64-bit **Windows 10 or later**.
    signed. Click **More info**, then **Run anyway**.
 3. If Windows Firewall asks about network access the first time you open a LAN game, allow it on private networks.
 
-## 7. Known issues in this preview
+## 7. Opening RA2 on Linux
+
+There are two ways to play on Linux. Neither is in a release download yet.
+
+### The native Linux build
+
+RA2 built for 64-bit **Linux on x86_64**, with no Wine and no emulation. It is built from source; the packages and
+steps are in `docs/linux-port-notes.md` (Building). It is the least tested of the targets: it reaches the main menu
+and starts a skirmish in the automated checks, but the campaign, saves and LAN games have not been played on Linux.
+
+```
+./build.sh linux
+./build/linux/ra2-native --data-dir "<your game folder>"
+```
+
+- The game folder is the one section 1 describes. Its `BINKW32.DLL` is needed for the movies; without it the movies
+  stay black.
+- The window opens at the size of the screen, and the game's resolution follows the window when you resize it.
+- Started from a terminal, RA2 needs `--data-dir` each time. Started from the desktop (not from a terminal) or with
+  `--app`, it runs as the app does on the Mac and asks for the game folder the first time, as in section 3. That
+  first-run prompt has not been tried on Linux yet.
+- Its own files are in the folders the table in section 3 lists. RA2 never writes into your game folder.
+
+### The Windows build under Wine
+
+(Upstream pull request #2 describes this route. Its text goes here when it is merged into this branch.)
+
+## 8. Known issues in this preview
 
 - **No internet play.** Westwood Online is gone, and its button is disabled. The packet router and NAT are not
   supported either.
