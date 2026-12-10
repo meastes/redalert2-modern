@@ -2,7 +2,8 @@
 
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 
-RA2 runs Red Alert 2 and Yuri's Revenge natively on the Mac, on Windows and on iPhone/iPad. RA2 includes no game
+RA2 runs Red Alert 2 and Yuri's Revenge natively on the Mac, on Windows and on iPhone/iPad, and (built from source)
+on Linux. RA2 includes no game
 data. It reads the files of a copy of the game you own. This guide covers getting a supported copy, pointing RA2 at
 it on each platform, and opening the downloads, which are not signed by Apple or Microsoft. The release is a
 **preview**: read the known issues at the end.
@@ -69,6 +70,7 @@ RA2 never changes the game folder. Its own files are kept here:
 | --- | --- | --- |
 | Mac | `~/Library/Application Support/RA2Native` | `~/Library/Logs/RA2Native` |
 | Windows | `%APPDATA%\RA2Native` | `%LOCALAPPDATA%\RA2Native\Logs` |
+| Linux | `~/.config/RA2Native` (settings), `~/.local/share/RA2Native` (saved games) | `~/.local/state/RA2Native/Logs` |
 
 To choose another game folder later, quit RA2, delete the `settings` file in that folder and start RA2 again.
 
@@ -132,7 +134,37 @@ RA2 needs 64-bit **Windows 10 or later**.
    signed. Click **More info**, then **Run anyway**.
 3. If Windows Firewall asks about network access the first time you open a LAN game, allow it on private networks.
 
-## 7. Known issues in this preview
+## 7. Opening RA2 on Linux
+
+There are two ways to play on Linux. Neither is in a release download yet.
+
+### The native Linux build
+
+RA2 built for 64-bit **Linux on x86_64**, with no Wine and no emulation. It is built from source; the packages and
+steps are in `docs/linux-port-notes.md` (Building). It is the least tested of the targets: in the automated checks it reaches the main menu,
+plays skirmishes, and saves a skirmish and loads it back on Linux. The campaign and LAN games have not been played
+on Linux, and saves have not been moved between Linux and the Mac or Windows versions.
+
+```
+./build.sh linux
+./build/linux/ra2-native --data-dir "<your game folder>"
+```
+
+- The game folder is the one section 1 describes. Its `BINKW32.DLL` is needed for the movies; without it the movies
+  stay black.
+- The game runs at the resolution picked in its options, as on Windows. In a window or screen of another shape, it
+  shows that resolution with black bars. `RA2_NATIVE_WIDESCREEN=1` makes the resolution follow the window instead.
+- Started from a terminal, RA2 needs `--data-dir` each time, and it writes its INI files and saved games into the
+  game folder. Add `--app` to run it as the app does on the Mac, the same as starting it from the desktop (not from a
+  terminal): its own files then go in the folders the table in section 3 lists, and it never writes into your game
+  folder. Without `--data-dir`, the app asks for the game folder the first time, as in section 3. That first-run
+  prompt has not been tried on Linux yet.
+
+### The Windows build under Wine
+
+(Upstream pull request #2 describes this route. Its text goes here when it is merged into this branch.)
+
+## 8. Known issues in this preview
 
 - **No internet play.** Westwood Online is gone, and its button is disabled. The packet router and NAT are not
   supported either.
@@ -146,8 +178,13 @@ RA2 needs 64-bit **Windows 10 or later**.
   Allied 1, 3, 4 and 5, and Soviet 1, 2, 3, 6 and 7. The other five have not been proven yet. They are not known to
   be broken.
 - **Yuri's Revenge is more of a preview than Red Alert 2,** for the reasons above.
-- **Movies** need `BINKW32.DLL` in the game folder. Without it they play black on Mac and Windows.
+- **Movies** need `BINKW32.DLL` in the game folder. Without it they play black on Mac, Windows and Linux.
 - **Windows** was tested under Wine and once on a real PC. High-DPI screens and fullscreen have had little testing.
+- **Linux** (the native build) has been run through the menus and skirmishes, with sound, by the automated checks.
+  A skirmish save written on Linux loads back on Linux. Saves have not been exchanged with the Mac or Windows versions
+  in either direction, so a save made on Linux has not been shown to open there, or theirs here. Saves made by the
+  original game have not been loaded on Linux either. The campaign, LAN and the Enhancements page are untested.
+  A run started from a script or over a remote session should set `RA2_NATIVE_IGNORE_FOCUS=1`.
 - **iPhone/iPad:** the first start needs about 2 GB of game files copied onto the device. After you quit to the menu
   with Exit Game, the screen may stay black. Close and reopen the app.
 - **Mac:** on very long loads the pointer may show the spinning wheel for a moment. A game folder on a slow network

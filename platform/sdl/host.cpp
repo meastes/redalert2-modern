@@ -275,15 +275,25 @@ void apply_mouse_grab()
     bool fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
     SDL_SetWindowMouseGrab(window, fullscreen);
 }
+// The fullscreen state as it was last changed, for the quit path (Scout1250). `save_app_settings`
+// asks for the window's live state at exit and the window can already be gone by then -- measured:
+// launched with `fullscreen=1`, never toggled, quit, and the settings file got `fullscreen=0`, so
+// the player had to set it again at every start. Every change passes through set_fullscreen, and
+// the window's own SDL_EVENT_WINDOW_ENTER/LEAVE_FULLSCREEN covers the rest, so the latch is as
+// current as the window was.
+bool fullscreen_latched = false;
+
 void set_fullscreen(bool on)
 {
     if (!window) return;
     SDL_SetWindowFullscreen(window, on);
+    fullscreen_latched = on;
     SDL_SyncWindow(window);
     apply_mouse_grab();
     fprintf(stderr, "host: %s\n", on ? "fullscreen" : "windowed");
 }
 bool is_fullscreen() { return window && (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0; }
+
 
 // The window in points for a game resolution: the game's pixels at one
 // point each (two device pixels on a Retina display), smaller only when that
@@ -306,7 +316,21 @@ bool widescreen_on()
     // window's own layout (native-enhancements-newgame: the window widened for the sidebar column).
     static const char *env = getenv("RA2_NATIVE_WIDESCREEN");
     if (env && *env == '0') return false;
-    return widescreen || (env && *env == '1');
+    if (env && *env == '1') return true;
+    // The window follows the mode, not the mode the window (aquasock, 2026-12-08; agreed with
+    // wormeyman). Upstream keeps this off everywhere but the Mac app: `widescreen` is assigned only
+    // under `#if defined(__APPLE__)`, so on Linux the game keeps its own modes and a picture that
+    // does not match the window is letterboxed, centred.
+    //
+    // This reverses 8e7073c / bb264ec, which made a played Linux desktop follow its window. That
+    // behaviour has a failure mode: drag the window taller than wide and the mode derived from its
+    // aspect is a portrait one (816x1080 for a 938x1046 window), which at render scale 2 is a
+    // 1464-wide picture drawn into a 938-wide window -- the picture 1.5x the window in each
+    // direction, clipped and distorted. RA2 has no portrait layout. It also fed a mode-change loop
+    // (the target derived from the window's aspect, each change nudging the window, the aspect
+    // turning enough to flip the target back), which is why this removes the loop at the source
+    // rather than damping it. RA2_NATIVE_WIDESCREEN=1 still asks for the old behaviour (tests).
+    return widescreen;
 }
 void fit_window(int width, int height)
 {
@@ -800,6 +824,33 @@ int toggle_at(float wx, float wy)
     return -1;
 }
 
+// Linux: a desktop window has no fixed output mode to sit inside, so a start sizes the window to the
+// screen's usable area and the game's mode follows it (widescreen_on). Without this the window opened
+// at the game's own small start mode and stayed there: widescreen's "the window is the player's" rule
+// stops the mode change resizing it, so an 800x600 window never grew to the display.
+// Test overrides win: RA2_NATIVE_WINDOW_SIZE and RA2_NATIVE_WINDOW_ZOOM name the size a test wants,
+// and the tests that compare layouts depend on getting exactly that.
+void size_window_to_desktop()
+{
+    if (!window || !widescreen_on()) return;
+    if (getenv("RA2_NATIVE_WINDOW_SIZE") || getenv("RA2_NATIVE_WINDOW_ZOOM")) return;
+    // Not for a scripted run: its clicks are game pixels recorded against a known picture, and a window
+    // as large as the desktop moves the menus and the mode out from under them (wormeyman's #4: on a
+    // 2560x1412 desktop the app window became 2560x1412, the mode widened to 1392x768 and the menus
+    // moved 184 px, so lan_pair and menu-movie missed). A --run-to run is excluded by widescreen_on
+    // already; this covers --app with an input script.
+    if (getenv("RA2_NATIVE_INPUT_SCRIPT")) return;
+    SDL_DisplayID display = SDL_GetDisplayForWindow(window);
+    SDL_Rect usable;
+    if (!display || !SDL_GetDisplayUsableBounds(display, &usable)) return;
+    if (usable.w <= 0 || usable.h <= 0) return;
+    int h = usable.h - 28;     // the title bar, as fit_window leaves it
+    if (h < 240) h = usable.h;
+    SDL_SetWindowSize(window, usable.w, h);
+    window_sized = true;       // the player's size: fit_window must not shrink it back
+    window_resized_ms = SDL_GetTicks();
+}
+
 void *create_window(const char *title, int width, int height)
 {
     if (!renderer) {
@@ -817,6 +868,9 @@ void *create_window(const char *title, int width, int height)
         if (renderer) ra2_enhancements_start();     // the saved enhancement settings (off by default)
         if (window) {
             SDL_SetWindowMinimumSize(window, 320, 240);
+#if defined(__linux__)
+            size_window_to_desktop();
+#endif
             fit_window(width, height);
             // RA2_NATIVE_WINDOW_SIZE=<w>x<h> (tests): the window at that size in points afterwards,
             // as a player's resize would leave it (widescreen's ctest).
@@ -1650,6 +1704,7 @@ void pump_events()
             quit();
             break;
         case SDL_EVENT_WINDOW_ENTER_FULLSCREEN: case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+            fullscreen_latched = e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
             apply_mouse_grab();
             layout_dirty = true;
             break;
@@ -2882,10 +2937,11 @@ void game_held(bool on)
 
 // The game's own icon on its window (lane C15d: the class icon from the user's game.exe,
 // read at run time): the title bar and the taskbar on Windows. The Mac and iOS apps keep
-// their bundle icons (an SDL window icon would replace the Dock's).
+// their bundle icons (an SDL window icon would replace the Dock's). Linux (lane L7) has no
+// bundle and no icon in the repo, so its window takes game.exe's icon as Windows does.
 void set_window_icon(void *host_window, const uint32_t *argb, int width, int height)
 {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__linux__)
     SDL_Window *w = (SDL_Window *)host_window;
     SDL_Surface *icon = SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_ARGB8888, (void *)argb, width * 4);
     if (w && icon) {
@@ -3059,7 +3115,12 @@ void ra2_sdl_host_release()
     fprintf(stderr, "host: released for the next engine (window kept)\n");
 }
 // The window's fullscreen state at exit (remembered in the settings).
-bool ra2_sdl_host_fullscreen() { return is_fullscreen(); }
+// The latched state, not a live query (Scout1250): at the quit the window is gone or already
+// restored to windowed, and the live answer then is false whatever the player had. The latch is
+// kept current by set_fullscreen and by the window's own enter/leave events, which is every way
+// the state changes; the window's live flag is folded in while it exists, so a fullscreen the
+// host never saw (a window manager's) still counts.
+bool ra2_sdl_host_fullscreen() { return fullscreen_latched || is_fullscreen(); }
 
 // Lane C18: the left button's last press was a touch's (link/native_modern_controls.cpp).
 extern "C" int ra2_host_touch_click(void) { return left_press_touch ? 1 : 0; }
