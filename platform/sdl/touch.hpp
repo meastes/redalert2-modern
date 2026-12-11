@@ -11,6 +11,7 @@
 //   hold ~400 ms on a command-bar team button          right click, then left click: the team
 //                               becomes the selection (the bar's right click disbands the team and
 //                               its click on an empty team assigns the selection; lane Y15)
+//   Select mode, one-finger drag over the map   left button held at once: a selection box
 //   two-finger tap              right click (forgiving: a one-finger tap's click waits
 //                               100 ms for a second finger; Scout1274)
 // No SDL here: platform/sdl/host.cpp converts SDL's finger events.
@@ -32,6 +33,9 @@ struct Output {
 // host's Zoom gestures, in play): it zooms only, never pans or clicks. Each finger's window point
 // (points) is given beside its game pixel so the span does not follow the zoom it makes.
 void set_pinch(bool on);
+// Select mode (the toolbar's Select): a one-finger drag over the map is the selection box at once,
+// with no hold first; taps, holds, sidebar swipes, two-finger pans and pinches are unchanged.
+void set_select(bool on);
 void set_window_point(float wx, float wy);
 
 // The game picture's size in game pixels and the sidebar's left edge (no sidebar: <= 0).
