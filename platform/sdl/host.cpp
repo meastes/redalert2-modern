@@ -179,9 +179,19 @@ bool touch_ui = false;
 bool system_toolbar = false;   // the iOS glass toolbar holds the toggles (hostos::toolbar_create; Scout1249)
 struct Toggle { const char *label; int vk; bool on; };
 Toggle toggles[] = {{"FIRE", 0x11, false}, {"MOVE", 0x12, false}, {"ADD", 0x10, false}, {"A-MOVE", 0, false},
-                    {"DEPLOY", 0, false}, {"GUARD", 0, false}, {"KEYS", 0, false}, {"ESC", 0, false}};
-constexpr int kToggleCount = 8, kFireToggle = 0, kAddToggle = 2, kAttackMove = 3, kDeployItem = 4, kGuardItem = 5,
-              kKeysToggle = 6, kEscItem = 7;
+                    {"DEPLOY", 0, false}, {"GUARD", 0, false}, {"KEYS", 0, false}, {"ESC", 0, false},
+                    {"SELECT", 0, false}, {"CLEAR", 0, false}, {"STOP", 0, false}, {"SCATTER", 0, false},
+                    {"ALL", 0, false}, {"BASE", 0, false}};
+// After Esc, so the input script's item numbers stay as they were (user report: on touch alone
+// there was no way to deselect without selecting something else, and a box needed a hold first):
+// Select (a one-finger drag over the map is the selection box at once; two fingers pan), Clear
+// (Unselect_All, what a right click with nothing to cancel does: DisplayClass::Mouse_Right_Release),
+// Stop, Scatter, All (CombatantSelect) and Base (CenterBase), the last five run as the game's own
+// commands by name (ra2_native_command), whatever key they are bound to. Fire, Move, Add, A-Move
+// and Select last for one touch on the map (release_modes; user: they stayed on after use).
+constexpr int kToggleCount = 14, kFireToggle = 0, kAddToggle = 2, kAttackMove = 3, kDeployItem = 4, kGuardItem = 5,
+              kKeysToggle = 6, kEscItem = 7, kSelectToggle = 8, kClearItem = 9, kStopItem = 10, kScatterItem = 11,
+              kAllItem = 12, kBaseItem = 13;
 // The floating buttons, as the input script's "toolbar ITEM" and RA2_NATIVE_TOOLBAR_TAPS name
 // them: -2 Skip (lane I), -3 Keys (lane C10).
 constexpr int kSkipButton = -2, kKeysButton = -3;
@@ -190,6 +200,8 @@ constexpr int kSkipButton = -2, kKeysButton = -3;
 // descriptions), the Skip button during a cutscene, nothing otherwise (start-up, loading).
 enum class Controls { none, play, menu, movie };
 Controls controls = Controls::none;
+constexpr Uint64 kModeReleaseMs = 250;
+Uint64 mode_release_ms = 0;   // when the one-shot modes go off (release_modes; 0: not due)
 bool text_input_on = false;
 // The on-screen keyboard put away with the Keys button (lane C13, user: no way to dismiss it):
 // while set, an edit control's focus does not bring it back. Cleared when the focus leaves the
@@ -576,7 +588,9 @@ void update_layout()
             {"scope", "Fire"}, {"arrow.up.and.down.and.arrow.left.and.right", "Move"},
             {"plus.square.on.square", "Add"}, {"target", "A-Move"}, {"arrow.down.to.line", "Deploy"},
             {"shield", "Guard"},
-            {"keyboard", "Keys"}, {"escape", "Esc"}};
+            {"keyboard", "Keys"}, {"escape", "Esc"},
+            {"rectangle.dashed", "Select"}, {"xmark.circle", "Clear"}, {"stop.circle", "Stop"},
+            {"arrow.up.left.and.arrow.down.right", "Scatter"}, {"person.3", "All"}, {"house", "Base"}};
         system_toolbar = hostos::toolbar_create(native, items, kToggleCount, toolbar_tapped);
         if (system_toolbar) hostos::skip_button_create(native, press_escape);
         if (system_toolbar) hostos::keys_button_create(native, keys_button_tapped);
@@ -1185,6 +1199,11 @@ bool left_press_touch = false;
 void touch_button_now(int b, bool down, float x, float y)
 {
     if (b == 0 && down) left_press_touch = true;
+    if (b == 0 && !down && left_press_touch && controls == Controls::play && x < pic_w - 168) {
+        bool mode = toggles[kSelectToggle].on || toggles[kAttackMove].on;
+        for (int i = kFireToggle; i <= kAddToggle; ++i) mode = mode || toggles[i].on;
+        if (mode) mode_release_ms = SDL_GetTicks() + kModeReleaseMs;
+    }
     if (!down && touch_move_waiting) {          // the drag's last move before its release
         touch_move_waiting = false;
         pointer_posted_x = touch_move_x;
@@ -1268,6 +1287,19 @@ void sync_toolbar()
     hostos::keys_button_set(toggles[kKeysToggle].on || text_input_on);
 }
 void press_toggle(int i);
+// The toolbar's game commands by unique name (ra2_native_command: ra2/glue/mainloop_native.inc,
+// yr/glue/yr_app_hooks.cpp; the weak default has none), run by the next frame() on the game's
+// thread, as a hotkey's command runs from the game loop.
+extern "C" __attribute__((weak)) int ra2_native_command(const char *) { return 0; }
+std::vector<const char *> pending_commands;
+void queue_command(const char *name)
+{
+    fprintf(stderr, "host: command %s queued\n", name);
+    pending_commands.push_back(name);
+}
+// The one-shot modes off (Fire, Move, Add, A-Move, Select): kModeReleaseMs after the touch's
+// left release on the map, so the game has taken the click with its modifiers still held.
+void release_modes();
 // A floating button or a toolbar item, as its button sends it. A hidden control cannot be
 // touched: the input script's and RA2_NATIVE_TOOLBAR_TAPS' taps on one do nothing.
 void toolbar_tapped(int i)
@@ -1350,6 +1382,20 @@ void press_toggle(int i)
         press_key(SDLK_D, SDL_SCANCODE_D, "D (Deploy)");
     } else if (i == kGuardItem) {
         press_key(SDLK_G, SDL_SCANCODE_G, "G (Guard)");
+    } else if (i == kStopItem) {
+        queue_command("StopObject");
+    } else if (i == kScatterItem) {
+        queue_command("ScatterObject");
+    } else if (i == kAllItem) {
+        queue_command("CombatantSelect");
+    } else if (i == kBaseItem) {
+        queue_command("CenterBase");
+    } else if (i == kSelectToggle) {
+        t.on = !t.on;
+        touch::set_select(t.on);
+        fprintf(stderr, "host: toggle %s %s\n", t.label, t.on ? "on (a drag draws the selection box)" : "off");
+    } else if (i == kClearItem) {
+        queue_command("Unselect");
     } else if (i == kAttackMove) {
         set_attack_move(!t.on);
         return;
@@ -1374,6 +1420,18 @@ void press_toggle(int i)
     } else {
         t.on = !t.on;
         fprintf(stderr, "host: toggle %s %s\n", t.label, t.on ? "on" : "off");
+    }
+    sync_toolbar();
+    redraw();
+}
+void release_modes()
+{
+    fprintf(stderr, "host: one-shot modes off after their tap\n");
+    set_attack_move(false);
+    for (int j = kFireToggle; j <= kAddToggle; ++j) set_modifier_toggle(j, false);
+    if (toggles[kSelectToggle].on) {
+        toggles[kSelectToggle].on = false;
+        touch::set_select(false);
     }
     sync_toolbar();
     redraw();
@@ -2633,6 +2691,17 @@ void frame(int number)
             last_checkpoint_ms = now;
             ra2port::request_checkpoint();
         }
+    }
+    // The toolbar's queued game commands, and the one-shot modes' release.
+    if (!pending_commands.empty()) {
+        std::vector<const char *> run;
+        run.swap(pending_commands);
+        for (const char *name : run)
+            fprintf(stderr, "host: command %s %s\n", name, ra2_native_command(name) ? "run" : "not in this build");
+    }
+    if (mode_release_ms && SDL_GetTicks() >= mode_release_ms) {
+        mode_release_ms = 0;
+        release_modes();
     }
     // Trackpad panning collected since the last frame (pump_events).
     int dx = (int)pan_dx, dy = (int)pan_dy;

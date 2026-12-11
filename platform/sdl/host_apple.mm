@@ -401,6 +401,26 @@ UIVisualEffectView *glass_view(BOOL capsule)
 }  // namespace
 
 @implementation RA2Toolbar
+// The items in as many rows as the usable width needs (the fourteen items are wider than the Duo's
+// inner display, about 594 points): the capsule grows down a row at a time beside the "…" button.
+- (void)layoutItemsForWidth:(CGFloat)width
+{
+    int count = (int)self.buttons.count;
+    if (count == 0) return;
+    int per_row = (int)floor((width - 16 - kBar - kGap - 16) / kItem);
+    per_row = per_row < 1 ? 1 : per_row > count ? count : per_row;
+    int rows = (count + per_row - 1) / per_row;
+    CGFloat row = kBar - 4;
+    for (int i = 0; i < count; ++i)
+        self.buttons[i].frame = CGRectMake(8 + (i % per_row) * kItem, 2 + (i / per_row) * row, kItem, row);
+    CGFloat w = per_row * kItem + 16, h = rows * row + 4;
+    // bounds and centre, not frame: the capsule may be mid-way through its open or close transform.
+    self.pill.bounds = CGRectMake(0, 0, w, h);
+    self.pill.center = CGPointMake(kBar + kGap + w / 2, h / 2);
+    CGRect f = self.holder.frame;
+    f.size = CGSizeMake(kBar + kGap + w, h > kBar ? h : kBar);
+    self.holder.frame = f;
+}
 - (void)toggleOpen
 {
     self.open = !self.open;
@@ -483,6 +503,7 @@ bool toolbar_create(void *native_window, ToolbarItem const *items, int count, vo
         [t.buttons addObject:b];
     }
     [t.holder addSubview:t.pill];
+    [t layoutItemsForWidth:view.bounds.size.width];
     t.pill.hidden = YES;
     t.pill.alpha = 0;
     t.open = NO;
@@ -543,6 +564,7 @@ void toolbar_place(Rect usable)
     UIView *view = toolbar.holder.superview;
     CGRect in_view = view ? [view convertRect:CGRectMake(usable.x, usable.y, usable.w, usable.h) fromView:nil] : CGRectZero;
     toolbar.usable = in_view;
+    [toolbar layoutItemsForWidth:in_view.size.width];
     CGRect f = toolbar.holder.frame;
     f.origin = CGPointMake(in_view.origin.x + 8, in_view.origin.y + 8);
     toolbar.holder.frame = f;
