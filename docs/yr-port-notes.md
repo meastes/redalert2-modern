@@ -2956,3 +2956,15 @@ Shared with Red Alert 2 (docs/ra2-port-notes.md, lane P103): a load forgets the 
 save written after a save and a load in one run no longer gives one id to two objects (port/src/original_save.cpp); a save
 that has such ids is refused at load (the swizzle leaves those pointers NULL and Load_Game fails, yr/fixups.json
 swizzle.cpp and saveload.cpp rows) instead of crashing. The owner's YR saves (SAVE697D, Allied 01) load.
+
+## Lane P104 (2026-12-10): yr-native-pause-screen failing (the test, not the game)
+
+yr-native-pause-screen failed at main, 0.1.3 and lane P100's own merge (b003340, rebuilt): "the backdrop is black in
+10.7% of its tiles" in both the wide (1366x768) and the 4x3 (1024x768, the original's own layout) runs. The window
+pictures show the in-game menu whole and centred in its 1024x768 box, with the same pixels at P100 and at 0.1.4: no
+regression and nothing for players. The tiles called black are the Allied backdrop's lower navy rays, RGB565 blue step 2
+or 3 (16 or 24 in the picture), at the test's black limit (a channel above 24). The tile checks now count a pixel above
+8 (one RGB565 step) as drawn: a gap the layout leaves is the cleared surface, 0,0,0. Both games' backdrops are then
+99.9% lit at 1024x768, so the backdrop's least share went from 90% to 98% (a backdrop cut off as P100's report had it
+still fails: 17% of the tiles and the whole command bar). The loading screen's row check keeps the old limit. P103's
+"no in-play dialog box laid out" came from main's build/mac/yr-native of 2026-11-28, which predates lane P100.

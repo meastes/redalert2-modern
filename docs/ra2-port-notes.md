@@ -1454,6 +1454,8 @@ under the backdrop and its right end alone by the column; and the loading screen
   at 1366x768 centred, its backdrop, column frame and command bar lit, nothing outside it; at 1920x1080 with Scale to
   fit and interface 2x the loading screen and the box fill the window's height; 1024x768 has no box. ra2-native-
   resolution's fixed run has no AllowHiResModes in its INI now.
+  (Lane P104: the tile checks' black limit is one RGB565 step, the backdrops' dark rays counted as drawn, and the
+  backdrop's least share 98%; yr-port-notes.md, lane P104.)
 
 ## Lane P102 (2026-12-07): a player's report after 0.1.2 (game speed, campaign hover, zooming out)
 

@@ -36,10 +36,15 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import game_process  # noqa: E402
 
-DARK = 24          # a pixel darker than this (each channel) is black
+DARK = 24          # a pixel darker than this (each channel) is black (the loading screen's rows)
+# A tile is lit when a pixel of it is above BLACK: a gap where no art is drawn is the cleared surface, 0,0,0. Lane P104:
+# the backdrops' darkest navy is RGB565 blue step 2 or 3 (16 or 24 in the window picture), so the earlier test against
+# DARK called Yuri's Revenge's whole lower rays black (89.3% lit at 1024x768 as at 1366x768, at lane P100's own build
+# as at 0.1.4); Red Alert 2's backdrop was 93.6% for the same reason. Above one RGB565 step both are 99.9% lit.
+BLACK = 8
 TILE = 16          # tiles of the window picture, in device pixels
-# The least share of lit tiles of each part (the backdrop's darkest corners are black at 1024x768 too: 93.6% there).
-WANT = {'backdrop': 0.9, 'column frame': 0.97, 'command bar': 0.97}
+# The least share of lit tiles of each part (the backdrop at the original's own 1024x768: 99.9% in both games).
+WANT = {'backdrop': 0.98, 'column frame': 0.97, 'command bar': 0.97}
 
 
 def read_bmp(path):
@@ -61,7 +66,7 @@ def lit(px, x0, y0, x1, y1):
     """Whether any sampled pixel of the rectangle is lighter than black."""
     for y in range(int(y0), int(y1), 3):
         for x in range(int(x0), int(x1), 3):
-            if max(px(x, y)) > DARK:
+            if max(px(x, y)) > BLACK:
                 return True
     return False
 
