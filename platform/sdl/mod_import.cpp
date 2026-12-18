@@ -9,8 +9,14 @@
 //   [Mod]
 //   Name=Shown on the Mod row (else the folder's name)
 //   Description=Shown under the page when the row is chosen
+//   SkipStartup=yes   no logo, install intro or "Loading..." screen, as a mod's launcher starts the game
+//   [Renames]         <pattern>=<replacement>: a file the game asks for read by another name ('#' a digit)
+//   RULESMD.INI=RULESXX.INI
+//   [Sources]         <file>=<archive>: a file inside a MIX taken from that archive first
+//   [Game Modes]      a mod's game modes (port/src/mod_game_mode.cpp)
 #include "mod_import.hpp"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -340,6 +346,158 @@ int import_zips(const std::string &mods_dir)
     return imported;
 }
 
+#ifdef __APPLE__
+namespace {
+bool map_file(const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    return dot && (!strcasecmp(dot, ".mmx") || !strcasecmp(dot, ".yro") || !strcasecmp(dot, ".mpr") ||
+                   !strcasecmp(dot, ".yrm") || !strcasecmp(dot, ".map"));
+}
+// Moves the map files below dir (any depth) up to top; the first of a name wins.
+int lift_maps(const std::string &dir, const std::string &top, int depth)
+{
+    int moved = 0;
+    if (depth > 4) return 0;
+    std::vector<std::string> subs;
+    if (DIR *d = opendir(dir.c_str())) {
+        while (struct dirent *e = readdir(d)) {
+            if (e->d_name[0] == '.') continue;
+            std::string p = dir + "/" + e->d_name;
+            if (is_dir(p)) { subs.push_back(p); continue; }
+            if (dir == top || !map_file(e->d_name)) continue;
+            std::string to = top + "/" + e->d_name;
+            struct stat st;
+            if (stat(to.c_str(), &st) == 0) continue;
+            if (rename(p.c_str(), to.c_str()) == 0) ++moved;
+        }
+        closedir(d);
+    }
+    for (const std::string &sub : subs) moved += lift_maps(sub, top, depth + 1);
+    return moved;
+}
+}  // namespace
+#endif
+
+int gather_map_pack(const std::string &pack_dir)
+{
+    int moved = 0;
+#ifdef __APPLE__
+    // A .zip, or a self-extracting .exe that is a zip (read, never run), inside the pack.
+    std::vector<std::string> archives;
+    if (DIR *d = opendir(pack_dir.c_str())) {
+        while (struct dirent *e = readdir(d)) {
+            size_t len = strlen(e->d_name);
+            if (e->d_name[0] == '.' || len < 5) continue;
+            if (!strcasecmp(e->d_name + len - 4, ".zip") || !strcasecmp(e->d_name + len - 4, ".exe")) archives.push_back(e->d_name);
+        }
+        closedir(d);
+    }
+    for (const std::string &a : archives) {
+        std::string marker = pack_dir + "/.unpacked-" + a;
+        struct stat st;
+        if (stat(marker.c_str(), &st) == 0) continue;
+        std::string temp = pack_dir + "/.archive-" + a;
+        remove_tree(temp);
+        bool ok = unzip(pack_dir + "/" + a, temp);
+        int n = ok ? lift_maps(temp, pack_dir, 0) : 0;
+        // Maps straight at the archive's top (lift_maps moves only those below a top): moved here too.
+        if (ok) {
+            if (DIR *d = opendir(temp.c_str())) {
+                while (struct dirent *e = readdir(d)) {
+                    if (e->d_name[0] == '.' || !map_file(e->d_name)) continue;
+                    std::string to = pack_dir + "/" + e->d_name;
+                    if (stat(to.c_str(), &st) == 0) continue;
+                    if (rename((temp + "/" + e->d_name).c_str(), to.c_str()) == 0) ++n;
+                }
+                closedir(d);
+            }
+        }
+        remove_tree(temp);
+        fprintf(stderr, "map pack: %s: %s (%d map files)\n", a.c_str(), ok ? "unpacked" : "not an archive read here", n);
+        if (FILE *m = fopen(marker.c_str(), "w")) fclose(m);
+        moved += n;
+    }
+    moved += lift_maps(pack_dir, pack_dir, 0);
+#else
+    (void)pack_dir;
+#endif
+    return moved;
+}
+
+namespace {
+// A mod.ini section's <name>=<value> lines (any case for the file and section names). file_names: both sides are
+// file names (no '/', neither empty).
+std::vector<std::pair<std::string, std::string>> ini_pairs(const std::string &mod_dir, const char *section, bool file_names)
+{
+    std::vector<std::pair<std::string, std::string>> out;
+    std::string ini;
+    if (DIR *d = opendir(mod_dir.c_str())) {
+        while (struct dirent *e = readdir(d))
+            if (!strcasecmp(e->d_name, "mod.ini")) ini = mod_dir + "/" + e->d_name;
+        closedir(d);
+    }
+    FILE *f = ini.empty() ? nullptr : fopen(ini.c_str(), "r");
+    if (!f) return out;
+    char line[1024];
+    bool in = false;
+    while (fgets(line, sizeof line, f)) {
+        std::string l = trim(line);
+        if (l.size() >= 3 && (unsigned char)l[0] == 0xEF && (unsigned char)l[1] == 0xBB && (unsigned char)l[2] == 0xBF) l = trim(l.substr(3));
+        if (l.empty() || l[0] == ';' || l[0] == '#') continue;
+        if (l[0] == '[') { in = l.size() == strlen(section) + 2 && !strncasecmp(l.c_str() + 1, section, strlen(section)); continue; }
+        size_t eq = l.find('=');
+        if (!in || eq == std::string::npos) continue;
+        std::string from = trim(l.substr(0, eq)), to = trim(l.substr(eq + 1));
+        if (from.empty()) continue;
+        if (file_names && (to.empty() || from.find('/') != std::string::npos || to.find('/') != std::string::npos)) continue;
+        out.push_back({from, to});
+    }
+    fclose(f);
+    return out;
+}
+bool yes(std::string v)
+{
+    for (char &c : v) c = (char)tolower((unsigned char)c);
+    return v == "yes" || v == "true" || v == "1";
+}
+}  // namespace
+
+std::vector<std::pair<std::string, std::string>> renames(const std::string &mod_dir)
+{
+    return ini_pairs(mod_dir, "Renames", true);
+}
+
+std::vector<std::pair<std::string, std::string>> sources(const std::string &mod_dir)
+{
+    return ini_pairs(mod_dir, "Sources", true);
+}
+
+bool skips_startup(const std::string &mod_dir)
+{
+    for (const auto &kv : ini_pairs(mod_dir, "Mod", false))
+        if (!strcasecmp(kv.first.c_str(), "SkipStartup")) return yes(kv.second);
+    return false;
+}
+
+bool needs_ares(const std::string &mod_dir)
+{
+    if (DIR *d = opendir(mod_dir.c_str())) {
+        bool files = false;
+        while (struct dirent *e = readdir(d))
+            if (!strcasecmp(e->d_name, "Ares.dll") || !strcasecmp(e->d_name, "Syringe.exe")) files = true;
+        closedir(d);
+        if (files) return true;
+    }
+    for (const auto &kv : ini_pairs(mod_dir, "Mod", false)) {
+        std::string v = kv.second;
+        for (char &c : v) c = (char)tolower((unsigned char)c);
+        if (!strcasecmp(kv.first.c_str(), "Requires") && v.find("ares") != std::string::npos) return true;
+        if (!strcasecmp(kv.first.c_str(), "Ares") && yes(kv.second)) return true;
+    }
+    return false;
+}
+
 bool manifest(const std::string &mod_dir, std::string *name, std::string *description)
 {
     std::string path;
@@ -365,6 +523,43 @@ bool manifest(const std::string &mod_dir, std::string *name, std::string *descri
     }
     fclose(f);
     return found;
+}
+
+char game(const std::string &mod_dir)
+{
+    for (const auto &kv : ini_pairs(mod_dir, "Mod", false)) {
+        if (strcasecmp(kv.first.c_str(), "Game") != 0) continue;
+        std::string v = kv.second;
+        for (char &ch : v) ch = (char)tolower((unsigned char)ch);
+        if (v == "yr" || v == "yuri" || v == "yuri's revenge" || v == "ra2md" || v == "ra2yr") return 'y';
+        if (v == "ra2" || v == "redalert2" || v == "red alert 2") return 'r';
+    }
+    bool yr = false, ra2 = false;
+    if (DIR *d = opendir(mod_dir.c_str())) {
+        while (struct dirent *e = readdir(d)) {
+            std::string n = e->d_name;
+            for (char &ch : n) ch = (char)tolower((unsigned char)ch);
+            auto ends = [&](const char *x) { size_t k = strlen(x); return n.size() >= k && n.compare(n.size() - k, k, x) == 0; };
+            if (n == "gamemd.exe" || n == "ares.dll" || n == "syringe.exe" || n.rfind("ra2md.", 0) == 0 ||
+                ends("md.ini") || ends("md.mix") || n.rfind("expandmd", 0) == 0)
+                yr = true;
+            else if (n == "game.exe" || n == "ra2.mix" || n == "ra2.ini" || n == "rules.ini" || n == "art.ini" ||
+                     n == "ai.ini" || (n.size() == 12 && n.rfind("expand", 0) == 0 && isdigit((unsigned char)n[6]) &&
+                                       isdigit((unsigned char)n[7]) && ends(".mix")))   // expandNN.mix, not expandmo95.mix
+                ra2 = true;
+        }
+        closedir(d);
+    }
+    // mod.ini: made for Ares (Yuri's Revenge only), or renaming Yuri's Revenge's own files (Mental Omega's
+    // RULESMD.INI=RULESMO.INI; its folder has neither gamemd.exe nor, copied without its Windows files, Ares.dll).
+    if (!yr && needs_ares(mod_dir)) yr = true;
+    if (!yr)
+        for (const auto &kv : ini_pairs(mod_dir, "Renames", false)) {
+            std::string k = kv.first;
+            for (char &ch : k) ch = (char)tolower((unsigned char)ch);
+            if (k.find("md.") != std::string::npos || k.find("md##") != std::string::npos) { yr = true; break; }
+        }
+    return yr ? 'y' : ra2 ? 'r' : 0;
 }
 
 }  // namespace mods

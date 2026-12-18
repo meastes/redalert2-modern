@@ -30,7 +30,9 @@
 #include <TargetConditionals.h>
 #endif
 #include "ra2port/win32_port.hpp"
+#include "ra2port/game_modes.hpp"
 #include "mod_import.hpp"
+#include "mod_settings.hpp"
 #include <dirent.h>
 #include <string.h>
 #include <strings.h>
@@ -104,9 +106,38 @@ std::string enhancement_get(const char *key) { return app_settings.get(key); }
 // Mods (lane C16, level 2): the game folder (for the Mods folder in it), this process's arguments
 // (a restart passes them on without --mod: the saved choice is used) and a restart asked for.
 std::string mods_data_dir;
+// Each game its own mod and map packs: a Yuri's Revenge mod is never read by Red Alert 2. Yuri's Revenge's choice
+// was "mod" before (shared with Red Alert 2): migrate_yr_mod takes it over once.
+#ifdef RA2_NATIVE_YR
+const char *const kModKey = "mod_yr", *const kPacksKey = "mappacks_yr";
+#else
+const char *const kModKey = "mod", *const kPacksKey = "mappacks";
+#endif
+// Each mod's game mode and options (the Mod settings page; ra2port::game_modes): "mode_yr:<folder>" = the mode's
+// name (absent: the mod's default), "options_yr:<folder>" = the options that differ from the defaults,
+// "chkNavalCombat=true,cmbSuperweapons=2". Yuri's Revenge only (Red Alert 2 merges no game modes).
+const char *const kModePrefix = "mode_yr:", *const kOptionsPrefix = "options_yr:";
+std::string running_mod;                    // the folder name of the mod this process runs ("": none)
+std::vector<std::string> running_packs;     // the map packs it runs with
+// The running mod's saved game mode handed to the game (RA2_NATIVE_GAME_MODE / _OPTIONS still win).
+void use_game_mode_setting(const std::string &folder)
+{
+    ra2port::set_game_mode_choice(app_settings.get((kModePrefix + folder).c_str()),
+                                  app_settings.get((kOptionsPrefix + folder).c_str()));
+}
+// Yuri's Revenge's mod choice before it had its own key: "mod" (which Red Alert 2 keeps) read once into "mod_yr".
+void migrate_yr_mod()
+{
+#ifdef RA2_NATIVE_YR
+    if (app_settings.values.count(kModKey)) return;
+    app_settings.values[kModKey] = app_settings.get("mod");
+    app_settings.save();
+    fprintf(stderr, "app: Yuri's Revenge's mod choice taken from \"mod\": %s\n",
+            app_settings.get(kModKey).empty() ? "none" : app_settings.get(kModKey).c_str());
+#endif
+}
 std::vector<std::string> restart_args;
 bool restart_wanted = false;
-std::vector<std::string> app_mods();
 void restart_if_wanted()
 {
     if (!restart_wanted) return;
@@ -132,7 +163,7 @@ void save_and_restart()
 // The Mod row's choice: saved, then the app starts again with it (where it can; iOS: at the next start).
 void switch_mod(const char *name)
 {
-    app_settings.values["mod"] = name ? name : "";
+    app_settings.values[kModKey] = name ? name : "";
     app_settings.save();
     if (hostos::relaunch_supported()) {
         restart_wanted = true;
@@ -143,7 +174,7 @@ void switch_mod(const char *name)
     } else {
         fprintf(stderr, "app: mod %s chosen: used at the next start\n", name && *name ? name : "none");
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "Mod",
-                                 "The mod you chose is used the next time you open RA2.", app_window);
+                                 "The mod or map packs you chose are used the next time you open RA2.", app_window);
     }
 }
 void enhancement_set(const char *key, const char *value)
@@ -184,10 +215,6 @@ void install_settings_without_app()
     ra2_sdl_host_options(false, app_settings.get("fullscreen") == "1", save_and_restart);
     atexit(save_app_settings);
 }
-
-void ra2_enhancements_mods(std::vector<std::string> (*list)(), const char *running, void (*switch_to)(const char *),
-                           bool restarts);
-void ra2_enhancements_mod_info(bool (*info)(const char *folder, std::string *name, std::string *description));
 #endif
 
 #ifdef RA2_NATIVE_GAME
@@ -219,11 +246,11 @@ static std::string child_any_case(const std::string &dir, const std::string &nam
 }
 // The mods to choose from (lane C16, level 2: the Enhancements row "Mod"): the folders in Mods in
 // the app's support folder and in the game folder, by name (the first spelling of a name), sorted.
-static std::vector<std::string> mods_in(const std::vector<std::string> &roots)
+static std::vector<std::string> mods_in(const std::vector<std::string> &roots, const char *kind = "Mods")
 {
     std::vector<std::string> names;
     for (const std::string &root : roots) {
-        std::string mods = child_any_case(root, "Mods");
+        std::string mods = child_any_case(root, kind);
         DIR *d = mods.empty() ? nullptr : opendir(mods.c_str());
         if (!d) continue;
         while (struct dirent *e = readdir(d)) {
@@ -253,13 +280,13 @@ static std::vector<std::string> mod_roots(const char *data)
     if (data) roots.push_back(data);
     return roots;
 }
-static std::string find_mod(const char *mod, const char *data)
+static std::string find_mod(const char *mod, const char *data, const char *kind = "Mods")
 {
     std::string m = mod;
     if (m.find('/') != std::string::npos || m.find('\\') != std::string::npos) return is_dir(m) ? m : std::string();
     std::vector<std::string> roots = mod_roots(data);
     for (const std::string &root : roots) {
-        std::string mods = child_any_case(root, "Mods");
+        std::string mods = child_any_case(root, kind);
         if (mods.empty()) continue;
         std::string found = child_any_case(mods, m);
         if (!found.empty()) return found;
@@ -267,17 +294,297 @@ static std::string find_mod(const char *mod, const char *data)
     return std::string();
 }
 
+// A mod made for Ares (Yuri's Revenge's engine extension, which this app doesn't include): it breaks without it, so it
+// is not added, listed or run. Ares mods are Yuri's Revenge mods (mods::game), so Red Alert 2 is left as it was.
+static bool needs_missing_ares(const std::string &found)
+{
+#ifdef RA2_NATIVE_YR
+    return !found.empty() && mods::needs_ares(found);
+#else
+    (void)found;
+    return false;
+#endif
+}
+// A mod's folder read ahead of the installation, with its mod.ini's file renames, archive choices and start-up.
+static void use_mod(const std::string &found)
+{
+    ra2port::set_mod_dir(found.c_str());
+    ra2port::set_mod_renames(mods::renames(found));
+    ra2port::set_mod_sources(mods::sources(found));
+    ra2port::set_mod_skip_startup(mods::skips_startup(found));
+}
+// "a|b|c" into its names.
+static std::vector<std::string> split_bars(const std::string &list)
+{
+    std::vector<std::string> out;
+    for (size_t at = 0; at <= list.size();) {
+        size_t bar = list.find('|', at);
+        std::string name = list.substr(at, bar == std::string::npos ? std::string::npos : bar - at);
+        at = bar == std::string::npos ? list.size() + 1 : bar + 1;
+        if (!name.empty()) out.push_back(name);
+    }
+    return out;
+}
+static bool map_file_name(const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    return dot && (!strcasecmp(dot, ".mmx") || !strcasecmp(dot, ".yro") || !strcasecmp(dot, ".mpr") ||
+                   !strcasecmp(dot, ".yrm") || !strcasecmp(dot, ".map"));
+}
+static int map_files_in(const std::string &dir)
+{
+    int n = 0;
+    if (DIR *d = opendir(dir.c_str())) {
+        while (struct dirent *e = readdir(d)) if (map_file_name(e->d_name)) ++n;
+        closedir(d);
+    }
+    return n;
+}
+
 #ifdef RA2_APP_MODE
 namespace {
-std::vector<std::string> app_mods()
+// The Mod settings page (platform/sdl/mod_settings.hpp): the mods and map packs found, the choice saved.
+// A mod's game modes and options, with the choice saved for it (else the defaults).
+void mod_game_modes(modsettings::Mod &e, const std::string &found)
 {
-    return mods_in(mod_roots(mods_data_dir.empty() ? nullptr : mods_data_dir.c_str()));
+    ra2port::GameModesInfo info = ra2port::game_modes(found);
+    if (info.modes.empty()) return;
+    for (const ra2port::GameModeInfo &gm : info.modes) e.modes.push_back({gm.name, gm.label, gm.forced});
+    std::string saved = app_settings.get((kModePrefix + e.folder).c_str());
+    e.mode = e.modes[0].name;
+    for (const modsettings::Mode &gm : e.modes)
+        if (!strcasecmp(gm.name.c_str(), saved.c_str())) e.mode = gm.name;
+    std::string chosen = app_settings.get((kOptionsPrefix + e.folder).c_str());
+    for (const ra2port::GameOptionInfo &o : info.options) {
+        modsettings::Option opt;
+        opt.name = o.name;
+        opt.label = o.label;
+        opt.tooltip = o.tooltip;
+        opt.checkbox = o.checkbox;
+        opt.items = o.items;
+        opt.def = o.def;
+        e.options.push_back(opt);
+        std::string value = o.def;
+        std::string items = chosen;      // name=value,... (any case for the name)
+        for (char &c : items) if (c == ',') c = '|';
+        for (const std::string &item : split_bars(items)) {
+            size_t eq = item.find('=');
+            if (eq != std::string::npos && !strcasecmp(item.substr(0, eq).c_str(), o.name.c_str())) value = item.substr(eq + 1);
+        }
+        if (o.checkbox) value = (value == "true" || value == "1" || value == "yes" || value == "True") ? "true" : "false";
+        e.option_values.push_back(value);
+    }
 }
-// The Mod row's name and description of a mod folder (its mod.ini, lane C16 level 3).
-bool app_mod_info(const char *folder, std::string *name, std::string *description)
+modsettings::Lists mods_load()
 {
-    std::string found = find_mod(folder, mods_data_dir.empty() ? nullptr : mods_data_dir.c_str());
-    return !found.empty() && mods::manifest(found, name, description);
+    const char *data = mods_data_dir.empty() ? nullptr : mods_data_dir.c_str();
+    std::vector<std::string> roots = mod_roots(data);
+    modsettings::Lists lists;
+    for (const std::string &name : mods_in(roots, "Mods")) {
+        modsettings::Mod e;
+        e.folder = name;
+        std::string found = find_mod(name.c_str(), data, "Mods");
+        // Only this game's mods (and those whose game isn't known): a Yuri's Revenge mod in Red Alert 2's list, or
+        // the other way, can't run. The mod chosen is listed anyway, so it can be changed.
+#ifdef RA2_NATIVE_YR
+        const char other = 'r';
+#else
+        const char other = 'y';
+#endif
+        if (!found.empty() && mods::game(found) == other && strcasecmp(name.c_str(), app_settings.get(kModKey).c_str()) != 0) {
+            fprintf(stderr, "mods: %s not listed (a %s mod)\n", name.c_str(), other == 'y' ? "Yuri's Revenge" : "Red Alert 2");
+            continue;
+        }
+        if (needs_missing_ares(found)) {
+            fprintf(stderr, "mods: %s not listed (needs Ares, not in this app)\n", name.c_str());
+            ++lists.ares_left_out;
+            continue;
+        }
+        if (!found.empty()) {
+            mods::manifest(found, &e.title, &e.description);
+#ifdef RA2_NATIVE_YR
+            mod_game_modes(e, found);
+#endif
+        }
+        lists.mods.push_back(e);
+    }
+    for (const std::string &name : mods_in(roots, "MapPacks")) {
+        modsettings::Pack e;
+        e.folder = name;
+        std::string found = find_mod(name.c_str(), data, "MapPacks");
+        if (!found.empty()) {
+            mods::gather_map_pack(found);
+            mods::manifest(found, &e.title, &e.description);
+            if (e.description.empty()) {
+                int n = map_files_in(found);
+                e.description = n == 1 ? "1 map." : std::to_string(n) + " maps.";
+            }
+        }
+        lists.packs.push_back(e);
+    }
+    lists.packs_on = split_bars(app_settings.get(kPacksKey));
+    return lists;
+}
+// A mod's game mode and option values saved (the default mode and default options are not written), and used from
+// the next game when it is the mod running.
+void save_game_mode(const modsettings::Mod &m)
+{
+    if (m.modes.empty()) return;
+    std::string mode = strcasecmp(m.mode.c_str(), m.modes[0].name.c_str()) ? m.mode : std::string();
+    std::string list;
+    for (size_t i = 0; i < m.options.size() && i < m.option_values.size(); ++i)
+        if (m.option_values[i] != m.options[i].def) list += (list.empty() ? "" : ",") + m.options[i].name + "=" + m.option_values[i];
+    auto put = [](const std::string &key, const std::string &v) {
+        if (v.empty()) app_settings.values.erase(key);
+        else app_settings.values[key] = v;
+    };
+    std::string was_mode = app_settings.get((kModePrefix + m.folder).c_str()), was_list = app_settings.get((kOptionsPrefix + m.folder).c_str());
+    put(kModePrefix + m.folder, mode);
+    put(kOptionsPrefix + m.folder, list);
+    if (was_mode != mode || was_list != list)
+        fprintf(stderr, "app: game mode for %s: %s%s%s\n", m.folder.c_str(), mode.empty() ? m.modes[0].name.c_str() : mode.c_str(),
+                list.empty() ? "" : ", options ", list.c_str());
+    if (m.folder == running_mod) use_game_mode_setting(m.folder);
+}
+void mods_apply(const std::string &mod, const std::vector<std::string> &packs, const std::vector<modsettings::Mod> &edited)
+{
+    for (const modsettings::Mod &m : edited) save_game_mode(m);
+    std::string list;
+    for (const std::string &p : packs) list += (list.empty() ? "" : "|") + p;
+    std::vector<std::string> now = packs, was = running_packs;
+    std::sort(now.begin(), now.end());
+    std::sort(was.begin(), was.end());
+    bool packs_changed = now != was;
+    if (packs_changed) fprintf(stderr, "app: map packs: %s\n", list.empty() ? "none" : list.c_str());
+    app_settings.values[kPacksKey] = list;
+    app_settings.save();
+    if (mod != running_mod || packs_changed) {
+        fprintf(stderr, "enhancements: mod %s chosen (running %s)\n", mod.empty() ? "none" : mod.c_str(),
+                running_mod.empty() ? "none" : running_mod.c_str());
+        switch_mod(mod.c_str());     // saves it, then starts the game again (or says when it applies)
+    }
+}
+
+// Add (the Mod settings page): a folder, or a .zip or .rar unpacked, copied into the app's Mods folder, or MapPacks when it holds maps
+// and no game files. Mac and Windows: the system's open dialog (SDL's, as the first run's game folder); iOS: the
+// Files picker (a folder, a .zip or a .rar).
+void count_kinds(const std::string &dir, int depth, int *maps, int *game_files)
+{
+    if (depth > 4) return;
+    DIR *d = opendir(dir.c_str());
+    if (!d) return;
+    while (struct dirent *e = readdir(d)) {
+        if (e->d_name[0] == '.') continue;
+        std::string p = dir + "/" + e->d_name;
+        if (is_dir(p)) { count_kinds(p, depth + 1, maps, game_files); continue; }
+        const char *dot = strrchr(e->d_name, '.');
+        if (map_file_name(e->d_name)) ++*maps;
+        else if (!strcasecmp(e->d_name, "mod.ini") ||
+                 (dot && (!strcasecmp(dot, ".mix") || !strcasecmp(dot, ".csf") || !strcasecmp(dot, ".shp") ||
+                          !strcasecmp(dot, ".vxl") || !strcasecmp(dot, ".pal") || !strcasecmp(dot, ".bik"))))
+            ++*game_files;
+    }
+    closedir(d);
+}
+bool copy_tree(const std::string &from, const std::string &to)
+{
+    app::make_dirs(to);
+    DIR *d = opendir(from.c_str());
+    if (!d) return false;
+    bool ok = true;
+    while (struct dirent *e = readdir(d)) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        std::string a = from + "/" + e->d_name, b = to + "/" + e->d_name;
+        struct stat st;
+#ifdef _WIN32
+        if (stat(a.c_str(), &st) != 0) continue;
+#else
+        if (lstat(a.c_str(), &st) != 0) continue;
+#endif
+        if (S_ISDIR(st.st_mode)) ok = copy_tree(a, b) && ok;
+        else if (S_ISREG(st.st_mode)) ok = gamefiles::copy_file(a, b) && ok;     // links and others: not a mod's
+    }
+    closedir(d);
+    return ok;
+}
+// Moves a staged folder into Mods or MapPacks (by what it holds) under a free name.
+void place_added(const std::string &staged, std::string name)
+{
+    int maps = 0, game_files = 0;
+    count_kinds(staged, 0, &maps, &game_files);
+    bool pack = maps > 0 && game_files == 0;
+    // A mod that needs Ares, not in this app: not kept (only what this Add unpacked or copied goes), and said on the page.
+    // Either game's Add: a mod for Ares is a Yuri's Revenge mod, which no game here can run, so it is never kept.
+    if (!pack && mods::needs_ares(staged)) {
+        fprintf(stderr, "mods: %s needs Ares, not in this app: not added\n", name.c_str());
+        gamefiles::remove_tree(staged);
+        ra2_enhancements_mods_notice(name + " needs Ares, which this app doesn't include: not added.");
+        ra2_enhancements_mods_changed();
+        return;
+    }
+    std::string dir = mod_roots(nullptr).back() + (pack ? "/MapPacks" : "/Mods");
+    app::make_dirs(dir);
+    std::string to = dir + "/" + name;
+    for (int n = 2; is_dir(to); ++n) to = dir + "/" + name + " " + std::to_string(n);
+    if (rename(staged.c_str(), to.c_str()) != 0) {
+        fprintf(stderr, "mods: %s could not be moved into %s\n", staged.c_str(), dir.c_str());
+        gamefiles::remove_tree(staged);
+        return;
+    }
+    if (pack) mods::gather_map_pack(to);
+    fprintf(stderr, "mods: added %s %s (%d map files, %d game files)\n", pack ? "map pack" : "mod", to.c_str(), maps, game_files);
+    ra2_enhancements_mods_notice("");
+    ra2_enhancements_mods_changed();
+}
+void add_picked(std::string path)
+{
+    if (path.empty()) return;
+    while (path.size() > 1 && path.back() == '/') path.pop_back();
+    std::string base = path.substr(path.find_last_of('/') + 1);
+    std::string staging = mod_roots(nullptr).back() + "/.adding";
+    gamefiles::remove_tree(staging);
+    app::make_dirs(staging);
+    size_t len = base.size();
+    if (len > 4 && (!strcasecmp(base.c_str() + len - 4, ".zip") || !strcasecmp(base.c_str() + len - 4, ".rar"))) {
+        std::string name = base.substr(0, len - 4);
+        if (!gamefiles::copy_file(path, staging + "/" + base) || mods::import_zips(staging) != 1) {
+            fprintf(stderr, "mods: %s could not be added (not an archive this app can unpack)\n", path.c_str());
+            gamefiles::remove_tree(staging);
+            return;
+        }
+        place_added(staging + "/" + name, name);
+    } else if (is_dir(path)) {
+        if (!copy_tree(path, staging + "/" + base)) {
+            fprintf(stderr, "mods: %s could not be copied\n", path.c_str());
+            gamefiles::remove_tree(staging);
+            return;
+        }
+        place_added(staging + "/" + base, base);
+    } else {
+        fprintf(stderr, "mods: %s is neither a folder nor a .zip or .rar\n", path.c_str());
+    }
+    gamefiles::remove_tree(staging);
+}
+void add_picked_cb(void *, const char *path) { add_picked(path ? path : ""); }
+void mods_add(int which)
+{
+    if (hostos::imports_game_files()) {
+        void *native = app_window ? SDL_GetPointerProperty(SDL_GetWindowProperties(app_window), SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER, nullptr) : nullptr;
+        if (!native || !hostos::pick_mod_source(native, add_picked_cb, nullptr)) fprintf(stderr, "mods: no picker\n");
+        return;
+    }
+    if (which == 0) {
+        add_picked(app::pick_folder(std::string()));
+    } else {
+        app::Pick p;
+        static const SDL_DialogFileFilter filters[] = {{"Mods and map packs (.zip, .rar)", "zip;rar"}};
+        std::string answer;
+        if (app::scripted_answer(answer)) p.path = answer, p.done = true;
+        else SDL_ShowOpenFileDialog(app::picked, &p, nullptr, filters, 1, nullptr, false);
+        std::string path = app::wait_pick(p);
+        fprintf(stderr, "app: file chosen: %s\n", path.empty() ? "(cancelled)" : path.c_str());
+        add_picked(path);
+    }
 }
 }
 #endif
@@ -523,35 +830,79 @@ int main(int argc, char **argv)
         // Mods (lane C16, level 2): without --mod or RA2_NATIVE_MOD, the one chosen on the
         // Enhancements page (the settings' "mod"); its saves and RA2.INI have their own folder.
         mods_data_dir = folder;
-        // Level 3 (lane C16): on iOS the Files app's Documents/Mods is made, and a .zip put in a
-        // Mods folder is unpacked into a folder of its name.
+        // Level 3 (lane C16): on iOS the Files app's Documents/Mods and Documents/MapPacks are made, and a .zip put
+        // in a Mods or MapPacks folder is unpacked into a folder of its name.
         if (hostos::imports_game_files()) {
-            std::string documents = mod_roots(nullptr).back() + "/Mods";
-            app::make_dirs(documents);
+            app::make_dirs(mod_roots(nullptr).back() + "/Mods");
+            app::make_dirs(mod_roots(nullptr).back() + "/MapPacks");
         }
-        for (const std::string &root : mod_roots(data)) {
-            std::string dir = child_any_case(root, "Mods");
-            if (!dir.empty()) mods::import_zips(dir);
+        for (const std::string &root : mod_roots(data))
+            for (const char *kind : {"Mods", "MapPacks"}) {
+                std::string dir = child_any_case(root, kind);
+                if (!dir.empty()) mods::import_zips(dir);
+            }
+        migrate_yr_mod();
+        // Map packs (Options > Enhancements > Mod settings): the packs turned on ("|" between names), each
+        // MapPacks/<name> in the app's folders or the game folder, read after the mod and ahead of the installation.
+        {
+            std::vector<std::string> packs;
+            for (const std::string &name : split_bars(app_settings.get(kPacksKey))) {
+                std::string found = find_mod(name.c_str(), data, "MapPacks");
+                if (found.empty()) {
+                    fprintf(stderr, "map pack: %s not found; left out\n", name.c_str());
+                    continue;
+                }
+                mods::gather_map_pack(found);
+                packs.push_back(found);
+                running_packs.push_back(name);
+                fprintf(stderr, "map pack: %s from %s\n", name.c_str(), found.c_str());
+            }
+            ra2port::set_pack_dirs(packs);
         }
         static std::string saved_mod, mod_found, mod_name;
         if (!mod || !*mod) {
-            saved_mod = app_settings.get("mod");
+            saved_mod = app_settings.get(kModKey);
             mod = saved_mod.c_str();
         }
         if (mod && *mod) {
             mod_found = find_mod(mod, data);
-            if (mod_found.empty()) {
+            // A mod made for Ares breaks without it: this app starts with no mod (the setting is kept).
+            if (needs_missing_ares(mod_found)) {
+                fprintf(stderr, "mod: %s needs Ares, which this app doesn't include: not loaded; starting with no mod\n", mod);
+                mod_found.clear();
+            } else if (mod_found.empty()) {
                 fprintf(stderr, "mod: %s not found (a folder, or Mods/%s in the app's folder or the game folder); none used\n", mod, mod);
             } else {
                 size_t slash = mod_found.find_last_of('/');
                 mod_name = slash == std::string::npos ? mod_found : mod_found.substr(slash + 1);
-                ra2port::set_mod_dir(mod_found.c_str());
+                use_mod(mod_found);
                 fprintf(stderr, "mod: %s from %s\n", mod_name.c_str(), mod_found.c_str());
+                running_mod = mod_name;
+                use_game_mode_setting(mod_name);
             }
             mod = nullptr;      // resolved here
         }
-        ra2_enhancements_mods(app_mods, mod_name.c_str(), switch_mod, hostos::relaunch_supported());
-        ra2_enhancements_mod_info(app_mod_info);
+        {
+            modsettings::Host host;
+            host.load = mods_load;
+            host.running = mod_name;
+            host.packs_running = running_packs;
+            host.restarts = hostos::relaunch_supported();
+#ifdef RA2_NATIVE_YR
+            host.game_modes = true;
+#endif
+            host.apply = mods_apply;
+            host.add = mods_add;
+            if (hostos::imports_game_files()) {
+                host.add_label[0] = "Add...";          // the Files picker: a folder, a .zip or a .rar
+            } else {
+                host.add_label[0] = "Add folder...";
+#ifdef __APPLE__
+                host.add_label[1] = "Add .zip/.rar..."; // unpacked with zlib and libarchive (Apple platforms)
+#endif
+            }
+            ra2_enhancements_mods(host);
+        }
         atexit(restart_if_wanted);
         // Writes (RA2.INI, saved games) beside the settings, never into the installation; a
         // mod's in Mods/<name> below them.
@@ -650,12 +1001,26 @@ int main(int argc, char **argv)
         // A mod (lane C16): a folder given as it is, else Mods/<name> beside the app's settings
         // (the app) or in the installation (any case for the folder names).
         std::string found = find_mod(mod, data);
-        if (found.empty()) {
+        if (needs_missing_ares(found)) {     // a mod made for Ares breaks without it: not loaded
+            fprintf(stderr, "mod: %s needs Ares, which this app doesn't include: not loaded; starting with no mod\n", mod);
+        } else if (found.empty()) {
             fprintf(stderr, "mod: %s not found (a folder, or Mods/%s in the app's folder or the game folder); none used\n", mod, mod);
         } else {
-            ra2port::set_mod_dir(found.c_str());
+            use_mod(found);
             fprintf(stderr, "mod: %s from %s\n", mod, found.c_str());
         }
+    }
+    // RA2_NATIVE_MAP_PACKS=<folder>[:<folder>...] (tests; the app takes its map packs from the Mod settings page):
+    // map pack folders read after the mod, in order.
+    if (const char *packs = getenv("RA2_NATIVE_MAP_PACKS")) {
+        std::vector<std::string> dirs;
+        std::string list = packs;
+        for (char &c : list) if (c == ':') c = '|';
+        for (const std::string &dir : split_bars(list)) {
+            dirs.push_back(dir);
+            fprintf(stderr, "map pack: %s (%d map files)\n", dir.c_str(), map_files_in(dir));
+        }
+        if (!dirs.empty()) ra2port::set_pack_dirs(dirs);
     }
 #ifdef RA2_NATIVE_GAME
     {

@@ -2046,6 +2046,84 @@
    "old": "\t\tdelete SystemParticles[0];\n\t\tObjectsToDelete.Delete(SystemParticles[0]);\n\t\tSystemParticles.Delete(SystemParticles[0]);",
    "new": "\t\tParticleClass * particle = SystemParticles[0];   // NATIVE: one particle per pass (gamemd.exe re-read [0] after the delete)\n\t\tSystemParticles.Delete(particle);\n\t\tObjectsToDelete.Delete(particle);\n\t\tdelete particle;",
    "why": "Bug fix (original bug, gamemd.exe 0x0062E070 has it): ~ParticleSystemClass deleted SystemParticles[0], whose ~ParticleClass already takes it off this system's list (Detach_This_From_All -> ParticleSystemClass::Detach), then dropped the new SystemParticles[0] from ObjectsToDelete and the list without deleting it. Every second particle of a system destroyed while it still had particles (Clear_Scenario's Delete_All_Objects when a game is loaded or a scenario is cleared) was leaked, still in Particles with System pointing at the freed system; anything that later reaches particle->System (a mod's particle code, or the leaked particle's own deletion) reads freed memory. Now each particle is taken off the lists and deleted once, with its system still alive."
+  },
+  {
+   "file": "src/ccfile.cpp",
+   "old": "// FUNCTION: GAMEMD 0x004739F0\n",
+   "new": "extern \"C\" char const * ra2port_game_file_name(char const * name);   // port/src/port_core.cpp\n// FUNCTION: GAMEMD 0x004739F0\n",
+   "why": "A mod's file renames (mod.ini [Renames], RULESMD.INI=RULESXX.INI and the like, which a mod's launcher DLL changes in gamemd.exe): declared for the three name settings below."
+  },
+  {
+   "file": "src/ccfile.cpp",
+   "old": "\tAvailability = 0;\n\tCDFileClass::Set_Name(filename);\n}",
+   "new": "\tAvailability = 0;\n\tCDFileClass::Set_Name(ra2port_game_file_name(filename));\n}",
+   "why": "CCFileClass(char const *): the name as the mod renames it (unchanged without renames), so a file inside a MIX is found by the mod's name too."
+  },
+  {
+   "file": "src/ccfile.cpp",
+   "old": "\tAvailability = 0;\n\tCDFileClass::Set_Name(name);\n}",
+   "new": "\tAvailability = 0;\n\tCDFileClass::Set_Name(ra2port_game_file_name(name));\n}",
+   "why": "CCFileClass(Wstring const &): the same."
+  },
+  {
+   "file": "src/ccfile.cpp",
+   "old": "\tAvailability = 0;\n\treturn(CDFileClass::Set_Name(filename));\n}",
+   "new": "\tAvailability = 0;\n\treturn(CDFileClass::Set_Name(ra2port_game_file_name(filename)));\n}",
+   "why": "CCFileClass::Set_Name: the same."
+  },
+  {
+   "file": "src/mixfile.cpp",
+   "old": "// FUNCTION: GAMEMD 0x005B4430\nbool MixFileClass::Offset(",
+   "new": "extern \"C\" const char *ra2port_mod_file_source(const char *name);     // port/src/port_core.cpp: mod.ini [Sources]\nextern \"C\" const char *ra2port_game_file_name(const char *name);      // port/src/port_core.cpp: mod.ini [Renames]\n// FUNCTION: GAMEMD 0x005B4430\nbool MixFileClass::Offset(",
+   "why": "Declarations for the [Sources] lookup below."
+  },
+  {
+   "file": "src/mixfile.cpp",
+   "old": "\tSubBlock key;\n\tkey.CRC = crc;\n\n\tptr = List.First();\n\twhile (ptr->Is_Valid()) {\n\t\tSubBlock * block;\n\n\t\tblock = Binary_Search<SubBlock>(ptr->HeaderBuffer, ptr->Count, key);\n\t\tif (block != NULL) {\n",
+   "new": "\tSubBlock key;\n\tkey.CRC = crc;\n\n\t// The mod's choice of archive for this file (its mod.ini [Sources]): that archive first, then all as usual.\n\tchar const * want = ra2port_mod_file_source(upper);\n\tchar const * want_renamed = want ? ra2port_game_file_name(want) : NULL;\n\tint pass = want ? 0 : 1;\n\twhile (pass < 2) {\n\tptr = List.First();\n\twhile (ptr->Is_Valid()) {\n\t\tSubBlock * block;\n\n\t\tif (pass == 0) {\n\t\t\tchar const * base = ptr->Filename ? ptr->Filename : \"\";\n\t\t\tfor (char const * p = base; *p; ++p) if (*p == '/' || *p == '\\\\') base = p + 1;\n\t\t\tif (stricmp(base, want) != 0 && (want_renamed == NULL || stricmp(base, want_renamed) != 0)) {\n\t\t\t\tptr = ptr->Next();\n\t\t\t\tcontinue;\n\t\t\t}\n\t\t}\n\t\tblock = Binary_Search<SubBlock>(ptr->HeaderBuffer, ptr->Count, key);\n\t\tif (block != NULL) {\n",
+   "why": "A mod's mod.ini [Sources] <file>=<archive>: the file is taken from that archive when it is loaded and holds it, else from the first that does, as before. A mod whose last expansion MIX replaces the menu's title movie with a banner meant for its launcher (which never shows the menus; this app does) names the archive that holds its own title movie."
+  },
+  {
+   "file": "src/mixfile.cpp",
+   "old": "\t\tptr = ptr->Next();\n\t}\n\n\treturn(false);\n}\n",
+   "new": "\t\tptr = ptr->Next();\n\t}\n\tpass++;\n\t}\n\n\treturn(false);\n}\n",
+   "why": "The end of the [Sources] pass loop above."
+  },
+  {
+   "file": "src/init.cpp",
+   "old": "void FUN_005312A0(void);\n",
+   "new": "void FUN_005312A0(void);\nextern \"C\" bool ra2port_mod_skip_startup(void);   // port_core.cpp: mod.ini [Mod] SkipStartup\n",
+   "why": "A mod's launcher (mod.ini [Mod] SkipStartup, platform/sdl/mod_import.hpp): the declaration."
+  },
+  {
+   "file": "src/init.cpp",
+   "old": "\tPlay_Movie(\"EA_WWLOGO\", THEME_NONE, 1, 1, 1, 0);\n\tFUN_005312A0();\n",
+   "new": "\tif (!ra2port_mod_skip_startup()) {\n\t\tPlay_Movie(\"EA_WWLOGO\", THEME_NONE, 1, 1, 1, 0);\n\t\tFUN_005312A0();\n\t}\n",
+   "why": "A mod's launcher (mod.ini [Mod] SkipStartup, platform/sdl/mod_import.hpp): no logo movie or \"Loading...\" start-up screen, as the CnCNet spawner (cncnet5.dll patches the calls at 0x52C5EE and 0x52C5F3 to return at once)."
+  },
+  {
+   "file": "src/init.cpp",
+   "old": "\tif (Special.IsFromInstall) {\n\t\tPlay_Movie(\"A00_F00E\"",
+   "new": "\tif (Special.IsFromInstall && !ra2port_mod_skip_startup()) {\n\t\tPlay_Movie(\"A00_F00E\"",
+   "why": "A mod's launcher (mod.ini [Mod] SkipStartup, platform/sdl/mod_import.hpp): no install intro movie (the spawner's patch at 0x52CB69)."
+  },
+  {
+   "file": "src/scenario.cpp",
+   "old": "\tCCINIClass ini;\n\tCCFileClass file(fname);\n",
+   "new": "\tCCINIClass ini;\n\tchar const *Yr_Mod_Scenario(char const *fname);   // NATIVE (lane C16): glue/yr_game_mode.cpp\n\tCCFileClass file(Yr_Mod_Scenario(fname));\n",
+   "why": "Native addition (lane C16, mod game modes; not original behaviour): Read_Scenario_INI 0x00686730 reads a skirmish or multiplayer map merged with the mod's game mode (a mod launcher's map code, as a CnCNet client writes spawnmap.ini: the mode's INI/Map Code/<mode>.ini, then the checked options' INIs; port/src/mod_game_mode.cpp). Scen->ScenarioName keeps the map's own name. Unchanged without a mod, in a campaign, or for a mod without game modes."
+  },
+  {
+   "file": "src/session.cpp",
+   "old": "\t\tFindClose(handle);\n\t}\n}\n\n// FUNCTION: GAMEMD 0x0069A1F0",
+   "new": "\t\tFindClose(handle);\n\t}\n\n\tvoid Yr_Mod_Add_Maps(DynamicVectorClass<MultiMission *> & scenarios);   // NATIVE (lane C16): glue/yr_game_mode.cpp\n\tYr_Mod_Add_Maps(Scenarios);\n}\n\n// FUNCTION: GAMEMD 0x0069A1F0",
+   "why": "Native addition (lane C16, mod maps; not original behaviour): Read_Scenario_Descriptions 0x00699980 also lists the running mod's CnCNet client maps (its maps list's [MultiMaps], e.g. INI/MPMaps.ini and Maps/Standard/*.map, which its client hands the game one at a time as spawnmap.ini), in place of the game's own list when the mod has one (as its client offers only its maps); port/src/mod_game_mode.cpp ra2port_mod_map. Without a client list it drops a listed map that cannot be read (a mod's maps MIX replacing the stock one whose MISSIONSMD.PKT still names it), which otherwise stopped the skirmish with \"unable to read scenario\". Unchanged without a mod."
+  },
+  {
+   "file": "src/netdlg2.cpp",
+   "old": "FUN_005E3010(window, 1);",
+   "new": "FUN_005E3010(window, 1);\n\t\t{ void Yr_Mod_Lobby_Notice(HWND window); Yr_Mod_Lobby_Notice(window); }   // NATIVE (lane C16): glue/yr_game_mode.cpp",
+   "why": "Native addition (lane C16, mod game modes; not original behaviour): the network game setup screens (Options_Dialog_Proc's set-up, which the host screen's procedure passes on, and MPlayer_Guest_Dialog_Proc's) show a notice in their message list when the running mod merges a game mode into the maps: each computer merges its own choice (Options > Enhancements > Mod settings) and nothing sends it to the other players, so different choices go out of sync. The notice names this computer's mode and options and asks every player to choose the same. Unchanged without a mod with game modes, and in a skirmish."
   }
-]
+ ]
 }

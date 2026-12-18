@@ -2141,6 +2141,94 @@ void hd_update(const void *pixels, int width, int height, int pitch)
 }
 
 bool presents_frozen = false;   // the combined app's swap (lane Y5): the last frame stays
+// A mod's splash picture , drawn over the game's start-up frames while they are still black
+// (the game reads its archives and rules meanwhile) and never again after its first picture: Splash=<file> in the
+// mod's mod.ini, else splash.png, else Resources/splashScreen.png (a CnCNet client's).
+// A PNG, centred in the game picture's place, at most 60% of its width and 40% of its height. Drawn with the game's
+// frames, so it takes their layout (drawn at the window's making it showed in a quarter of an iPad's screen).
+std::string mod_splash_path()
+{
+    const char *dir = ra2port::mod_dir();
+    if (!dir || !*dir) return std::string();
+    std::string root = dir;
+    std::vector<std::string> names;
+    if (FILE *f = fopen((root + "/mod.ini").c_str(), "r")) {
+        char line[512];
+        while (fgets(line, sizeof line, f)) {
+            char *p = line;
+            while (*p == ' ' || *p == '\t') ++p;
+            if (strncasecmp(p, "Splash", 6) != 0) continue;
+            p += 6;
+            while (*p == ' ' || *p == '\t') ++p;
+            if (*p != '=') continue;
+            ++p;
+            while (*p == ' ' || *p == '\t') ++p;
+            size_t n = strcspn(p, ";\r\n");
+            while (n > 0 && (p[n - 1] == ' ' || p[n - 1] == '\t')) --n;
+            std::string name(p, n);
+            for (char &c : name) if (c == '\\') c = '/';
+            if (!name.empty() && name.find("..") == std::string::npos) names.push_back(name);
+        }
+        fclose(f);
+    }
+    names.push_back("splash.png");
+    names.push_back("Resources/splashScreen.png");
+    for (const std::string &name : names) {
+        std::string path = root + "/" + name;
+        if (access(path.c_str(), R_OK) == 0) return path;
+    }
+    return std::string();
+}
+
+int splash_state = 0;     // 0: not looked for, 1: shown while the frames are black, 2: done
+SDL_Texture *splash_texture = nullptr;
+int splash_w = 0, splash_h = 0;
+
+// Whether the splash goes over this frame (it ends for good at the game's first frame with anything in it).
+bool splash_wanted(const void *pixels, int width, int height, int pitch)
+{
+    if (splash_state == 2) return false;
+    if (splash_state == 0) {
+        splash_state = 2;
+        std::string path = mod_splash_path();
+        if (path.empty()) return false;
+        SDL_Surface *picture = SDL_LoadPNG(path.c_str());
+        if (!picture) {
+            fprintf(stderr, "host: mod splash %s not read: %s\n", path.c_str(), SDL_GetError());
+            return false;
+        }
+        splash_texture = SDL_CreateTextureFromSurface(renderer, picture);
+        splash_w = picture->w;
+        splash_h = picture->h;
+        SDL_DestroySurface(picture);
+        if (!splash_texture) return false;
+        SDL_SetTextureScaleMode(splash_texture, SDL_SCALEMODE_LINEAR);
+        splash_state = 1;
+        fprintf(stderr, "host: mod splash %s (%dx%d)\n", path.c_str(), splash_w, splash_h);
+    }
+    const unsigned char *row = (const unsigned char *)pixels;
+    bool blank = row != nullptr;
+    for (int y = 0; blank && y < height; ++y, row += pitch)
+        for (int x = 0; x < width * 2; ++x)
+            if (row[x]) { blank = false; break; }
+    if (!blank) {
+        SDL_DestroyTexture(splash_texture);
+        splash_texture = nullptr;
+        splash_state = 2;
+        fprintf(stderr, "host: mod splash ends (the game's first picture)\n");
+    }
+    return blank;
+}
+
+void draw_splash(const SDL_FRect &area)
+{
+    if (!splash_texture || area.w <= 0 || area.h <= 0) return;
+    float scale = area.w * 0.6f / splash_w;
+    if (splash_h * scale > area.h * 0.4f) scale = area.h * 0.4f / splash_h;
+    SDL_FRect at = {area.x + (area.w - splash_w * scale) / 2, area.y + (area.h - splash_h * scale) / 2,
+                    splash_w * scale, splash_h * scale};
+    SDL_RenderTexture(renderer, splash_texture, nullptr, &at);
+}
 void present_now(const void *pixels, int width, int height, int pitch)
 {
     if (in_background || !renderer) return;     // iOS: no drawing in the background
@@ -2215,6 +2303,7 @@ void present_now(const void *pixels, int width, int height, int pitch)
         drawable_waiting = false;
     }
     float density = pixel_density();
+    bool splash = splash_wanted(pixels, width, height, pitch);
     // The picture (with_hd: and the HD vehicles' overlay; RA2_NATIVE_HD_COMPARE dumps it both ways).
     auto draw_picture = [&](bool with_hd) {
         bool hd_was = hd_shown;
@@ -2242,6 +2331,7 @@ void present_now(const void *pixels, int width, int height, int pitch)
             SDL_RenderTexture(renderer, texture, nullptr, &dst);
             if (hd_shown && hd_texture) SDL_RenderTexture(renderer, hd_texture, nullptr, &dst);
         }
+        if (splash) draw_splash(dst);
         draw_overlay(density);
         hd_shown = hd_was;
     };

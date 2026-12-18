@@ -48,6 +48,15 @@ extern "C" const char *ra2_enh_preset(void);
 extern "C" void ra2_enh_begin(void);
 extern "C" void ra2_enh_set_preset(int);
 extern "C" void ra2_enh_accept(void);
+// The Mod settings page (lane C16): the same dialog made again with its own rows (ra2_enh_take_reopen), its
+// title, heading and middle buttons the host's.
+extern "C" int ra2_enh_take_reopen(void);
+extern "C" const char *ra2_enh_title(void);
+extern "C" const char *ra2_enh_heading(void);
+extern "C" const char *ra2_enh_button_label(int);
+extern "C" void ra2_enh_button(int);
+extern "C" int ra2_enh_ok(void);
+extern "C" int ra2_enh_cancel(void);
 
 namespace {
 const int kEnhRows = 11;            // rows the template has (port/src/native_dialogs.cpp)
@@ -113,12 +122,14 @@ BOOL CALLBACK Yr_Enhancements_Proc(HWND window, UINT message, WPARAM wparam, LPA
 	int *result = (int *)ra2port_get_dialog_user(window);
 	switch (message) {
 		case 0x497:
-			Enh_Set_Text(window, kEnhTitle, "Enhancements");
-			Enh_Set_Text(window, kEnhHeading, "Native additions (not in the original game)");
+			Enh_Set_Text(window, kEnhTitle, ra2_enh_title());
+			Enh_Set_Text(window, kEnhHeading, ra2_enh_heading());
 			Enh_Set_Wide(window, kEnhOk, StringTable::LoadString("GUI:Ok", NULL, __FILE__, __LINE__));
 			Enh_Set_Wide(window, kEnhCancel, StringTable::LoadString("GUI:Cancel", NULL, __FILE__, __LINE__));
-			Enh_Set_Text(window, kEnhOriginal, "Original");
-			Enh_Set_Text(window, kEnhEnhanced, "Enhanced");
+			Enh_Set_Text(window, kEnhOriginal, ra2_enh_button_label(0));
+			Enh_Set_Text(window, kEnhEnhanced, ra2_enh_button_label(1));
+			if (!*ra2_enh_button_label(0)) ShowWindow(GetDlgItem(window, kEnhOriginal), SW_HIDE);
+			if (!*ra2_enh_button_label(1)) ShowWindow(GetDlgItem(window, kEnhEnhanced), SW_HIDE);
 			Enh_Fill(window);
 			Enh_Refresh(window);
 			return 0;
@@ -129,19 +140,20 @@ BOOL CALLBACK Yr_Enhancements_Proc(HWND window, UINT message, WPARAM wparam, LPA
 				if (code != CBN_SELCHANGE) return 0;
 				enh_hint_row = id - kEnhDropdown;
 				ra2_enh_set_value(enh_shown[enh_hint_row], (int)SendMessageA(GetDlgItem(window, id), CB_GETCURSEL, 0, 0));
-				Enh_Refresh(window);
+				if (ra2_enh_take_reopen()) { if (result) *result = 2; }
+				else Enh_Refresh(window);
 				return 0;
 			}
 			if (code != 0) return 0;
 			if (id == kEnhOriginal || id == kEnhEnhanced) {
-				ra2_enh_set_preset(id == kEnhEnhanced);
+				ra2_enh_button(id == kEnhEnhanced);
 				enh_hint_row = -1;
-				Enh_Refresh(window);
+				if (ra2_enh_take_reopen()) { if (result) *result = 2; }
+				else Enh_Refresh(window);
 			} else if (id == kEnhOk) {
-				ra2_enh_accept();
-				if (result) *result = 1;
+				if (result) *result = ra2_enh_ok() ? 1 : 2;
 			} else if (id == kEnhCancel) {
-				if (result) *result = 0;
+				if (result) *result = ra2_enh_cancel() ? 0 : 2;
 			}
 			return 0;
 		}
@@ -168,20 +180,28 @@ void Yr_Run_Enhancements(HWND options)
 		fprintf(stderr, "enhancements: the Options column %s\n", slid ? "slid out" : "did not slide out");
 		ShowWindow(options, SW_HIDE);
 	}
-	ra2port_native_page(1);
-	HWND dialog = UI::BeginDialog(0xD5, (DLGPROC)Yr_Enhancements_Proc, 0);
-	ra2port_native_page(0);
-	if (!dialog) {
-		if (options) ShowWindow(options, SW_SHOW);
-		return;
-	}
-	ra2port_set_dialog_user(dialog, &result);
-	OwnerDraw::Display_Dialog(dialog);
-	while (result < 0) {
-		if (UI::Updated() == true) break;
-		Title_Screen_Restore();
-	}
-	UI::EndDialog(dialog);
+	// result 2: the page's rows changed (the Mod settings page opened or closed, another mod, an Add done): the
+	// page is made again with them.
+	do {
+		result = -1;
+		enh_hint_row = -1;
+		Enh_Pick_Rows();
+		ra2port_native_page(1);
+		HWND dialog = UI::BeginDialog(0xD5, (DLGPROC)Yr_Enhancements_Proc, 0);
+		ra2port_native_page(0);
+		if (!dialog) {
+			if (options) ShowWindow(options, SW_SHOW);
+			return;
+		}
+		ra2port_set_dialog_user(dialog, &result);
+		OwnerDraw::Display_Dialog(dialog);
+		while (result < 0) {
+			if (UI::Updated() == true) break;
+			Title_Screen_Restore();
+			if (ra2_enh_take_reopen()) result = 2;     // an Add finished meanwhile (iOS: the Files picker)
+		}
+		UI::EndDialog(dialog);
+	} while (result == 2);
 	if (options) {
 		RunOpenAnimationIfNeeded(options);
 		ShowWindow(options, SW_SHOW);
