@@ -2046,6 +2046,12 @@
    "old": "\t\tdelete SystemParticles[0];\n\t\tObjectsToDelete.Delete(SystemParticles[0]);\n\t\tSystemParticles.Delete(SystemParticles[0]);",
    "new": "\t\tParticleClass * particle = SystemParticles[0];   // NATIVE: one particle per pass (gamemd.exe re-read [0] after the delete)\n\t\tSystemParticles.Delete(particle);\n\t\tObjectsToDelete.Delete(particle);\n\t\tdelete particle;",
    "why": "Bug fix (original bug, gamemd.exe 0x0062E070 has it): ~ParticleSystemClass deleted SystemParticles[0], whose ~ParticleClass already takes it off this system's list (Detach_This_From_All -> ParticleSystemClass::Detach), then dropped the new SystemParticles[0] from ObjectsToDelete and the list without deleting it. Every second particle of a system destroyed while it still had particles (Clear_Scenario's Delete_All_Objects when a game is loaded or a scenario is cleared) was leaked, still in Particles with System pointing at the freed system; anything that later reaches particle->System (a mod's particle code, or the leaked particle's own deletion) reads freed memory. Now each particle is taken off the lists and deleted once, with its system still alive."
+  },
+  {
+   "file": "src/dsurface.cpp",
+   "old": "\t\tLockPtr = Description->lpSurface;\n\t}\n\tBASECLASS::Lock();\n",
+   "new": "\t\tLockPtr = Description->lpSurface;\n\t}\n\t/* NATIVE (lane P109): a surface with no buffer is a failed lock, never a base of null. The port's\n\t   Lock answers DDERR_SURFACELOST when the buffer is empty (port/src/ddraw_dsound.cpp), which returns\n\t   above; this catches the rest -- a stale LockPtr while LockCount is not zero, which skips the port's\n\t   Lock altogether. Null plus a pixel offset is a small non-null address and the callers accept it as\n\t   memory: the owner's mouse crash read 0xa3636, which is 174 * 3840 + 539 * 2, the cursor's own y and\n\t   x on a 1920-wide 16bpp surface added to a null base. Prep_For_Blit treats a null buffer as a failed\n\t   blit, so returning null here gives up before any pixel is read. */\n\tif (LockPtr == NULL) return(NULL);\n\tBASECLASS::Lock();\n",
+   "why": "Lane P109: DSurface::Lock turns a null surface base into a small non-null pointer by adding the pixel offset, and every caller then treats it as memory. The port's Lock already refuses to report DD_OK for an empty buffer, but that only runs when LockCount is zero; this makes the invariant hold on every lock. It changes no behaviour for a valid surface and turns the owner's crash (0xa3636 = null + the cursor's offset) into a failed blit."
   }
 ]
 }
