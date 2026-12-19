@@ -2046,6 +2046,12 @@
    "old": "\t\tdelete SystemParticles[0];\n\t\tObjectsToDelete.Delete(SystemParticles[0]);\n\t\tSystemParticles.Delete(SystemParticles[0]);",
    "new": "\t\tParticleClass * particle = SystemParticles[0];   // NATIVE: one particle per pass (gamemd.exe re-read [0] after the delete)\n\t\tSystemParticles.Delete(particle);\n\t\tObjectsToDelete.Delete(particle);\n\t\tdelete particle;",
    "why": "Bug fix (original bug, gamemd.exe 0x0062E070 has it): ~ParticleSystemClass deleted SystemParticles[0], whose ~ParticleClass already takes it off this system's list (Detach_This_From_All -> ParticleSystemClass::Detach), then dropped the new SystemParticles[0] from ObjectsToDelete and the list without deleting it. Every second particle of a system destroyed while it still had particles (Clear_Scenario's Delete_All_Objects when a game is loaded or a scenario is cleared) was leaked, still in Particles with System pointing at the freed system; anything that later reaches particle->System (a mod's particle code, or the leaked particle's own deletion) reads freed memory. Now each particle is taken off the lists and deleted once, with its system still alive."
+  },
+  {
+   "file": "src/ldprgmgr.cpp",
+   "old": "\t\t\tif (entry->Text48.length() != 0 && entry->Text44.length() != 0) {",
+   "new": "\t\t\tif (entry != NULL && entry->Text48.length() != 0 && entry->Text44.length() != 0) {",
+   "why": "the owner's crash of 2026-12-12: any skirmish whose game mode is not plain Battle dereferences a null pointer here and dies with SIGSEGV at 0x70. LoadProgressMgr::Draw's non-campaign branch asks the co-op campaign table for the scenario (CoopCampSource_0049E4F0::FUN_0049E400, src/coopcamp.cpp) and treats the answer as an entry even when the lookup found nothing: the function leaves its out pointer alone and returns false, so `entry` is still NULL and `entry->Text48` is 0x70. The branch is entered whenever Session.MPGameMode->vt_entry_08() is true, which is MultiplayerGameMode's own default (src/multiplayer.cpp) and true for every mode but MultiplayerBattle, so a skirmish started in any other mode reads past a null entry; the campaign path returns earlier and the Battle mode skips the block, which is why plain skirmishes and campaign missions play. Skipping the block when nothing was found is what the code already does for a map that is not a co-op map (`if (found == false)` below it), so the check only removes the fault."
   }
 ]
 }
