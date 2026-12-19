@@ -266,7 +266,9 @@ if(ra2_yr_linux)
   # an engine (yr/combined.cmake: Red Alert 2's with the rebuild's list). zlib: the host's mod import
   # (platform/sdl/mod_import.cpp).
   function(ra2_yr_linux_link target alias_list)
-    target_link_options(${target} PRIVATE -fuse-ld=lld "LINKER:--allow-multiple-definition" "-Wl,@${alias_list}")
+    # --wrap=sqrtf: the units' sqrtf call (clang -frounding-math keeps it a call) binds to glibc's original
+    # sqrtf@GLIBC_2.2.5 (port/src/os_linux.cpp, __wrap_sqrtf), not the GLIBC_2.43 version (cmake/linux.cmake).
+    target_link_options(${target} PRIVATE -fuse-ld=lld "LINKER:--allow-multiple-definition" "LINKER:--wrap=sqrtf" "-Wl,@${alias_list}")
     set_property(TARGET ${target} APPEND PROPERTY LINK_DEPENDS "${alias_list}")
     target_link_libraries(${target} PRIVATE z ${CMAKE_DL_LIBS})
   endfunction()
