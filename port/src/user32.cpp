@@ -2021,6 +2021,24 @@ void set_game_toggle(const char *label, void (*clicked)())
     toggle_label = label ? label : "";
     toggle_clicked = clicked;
 }
+// The main menu is up and no other dialog over it (the Mod settings page's restart; combined app only: the menu is
+// known by its game toggle).
+bool main_menu_shown()
+{
+    Window *menu = toggle_menu ? win(toggle_menu) : nullptr;
+    if (!menu || !menu->visible) return false;
+    for (HWND d : dialog_windows) {
+        Window *dw = win(d);
+        if (d != toggle_menu && dw && dw->visible) return false;
+    }
+    return true;
+}
+bool press_main_menu(long id)
+{
+    if (!toggle_menu || !win(toggle_menu)) return false;
+    PostMessageA(toggle_menu, 0x0111, (WPARAM)id, 0);     // WM_COMMAND, a button's click
+    return true;
+}
 void request_game_exit()
 {
     game_exit_pending = true;

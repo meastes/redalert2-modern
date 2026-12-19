@@ -65,6 +65,9 @@ bool imports_game_files();
 // folder is readable (inside the picker's security scope), on the main thread.
 // False when no picker can be shown (macOS uses SDL's dialogs).
 bool pick_import_folder(void *native_window, void (*done)(void *user, const char *path), void *user);
+// The Mod settings page's Add on iOS: the Files picker for a folder or a .zip (a mod or a map pack), the callback
+// as pick_import_folder's. False where there is none (macOS and Windows use SDL's dialogs).
+bool pick_mod_source(void *native_window, void (*done)(void *user, const char *path), void *user);
 // The part of the window the game may draw in and take touches from, in window
 // points (Scout1248). iOS: the whole window (lane C13: the safe-area insets and
 // reserved regions the Simulator reports are not the iPhone Duo's, which has no

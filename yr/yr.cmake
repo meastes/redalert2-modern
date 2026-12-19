@@ -311,6 +311,12 @@ add_test(NAME yr-native-skirmish-smoke COMMAND "${Python3_EXECUTABLE}" -B "${CMA
          --binary $<TARGET_FILE:yr-native> --data-dir "${RA2_NATIVE_YR_DATA_DIR}"
          --work "${CMAKE_CURRENT_BINARY_DIR}/yr-skirmish-smoke")
 set_tests_properties(yr-native-skirmish-smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+# ctest yr-native-mod-keys (lane C16): a synthetic mod made at test time (mod.ini [Renames], [Sources], [Game Modes]
+# and a map pack folder) in a skirmish; each seen in the log (yr/tests/yr_mod_keys.py).
+add_test(NAME yr-native-mod-keys COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tests/yr_mod_keys.py"
+         --binary $<TARGET_FILE:yr-native> --data-dir "${RA2_NATIVE_YR_DATA_DIR}"
+         --work "${CMAKE_CURRENT_BINARY_DIR}/yr-mod-keys")
+set_tests_properties(yr-native-mod-keys PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
 # ctest yr-native-window-resize (lane P48, codex1's Windows recheck: a black map after a window size change): a
 # skirmish, the window maximised, minimised and resized through SDL with the game's cursor left on an edge as the
 # pointer leaves for the window's controls; the map area stays lit (tests/window_resize.py).
