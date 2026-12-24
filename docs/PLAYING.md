@@ -276,6 +276,9 @@ It needs a phone or tablet with a 64-bit ARM processor (arm64) and **Android 9 o
 Install a new version over the old one. Do not uninstall RA2 first: uninstalling deletes the imported files and your
 saved games. Mods come in through **Import Mods...** in the launcher (`.zip` or `.rar`).
 
+In play, **Hide** at the bottom of the touch buttons puts them away and leaves **Show** in its place. A mouse works too:
+moving it shows the game's cursor, and touching the screen hides it again.
+
 ## 9. Known issues in this preview
 
 - **Android** is maintained by contributors and has had little testing (section 8).
