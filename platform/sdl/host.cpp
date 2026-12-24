@@ -939,14 +939,46 @@ hostos::Rect keys_rect()
 // left (keys_rect; never shown with the toolbar).
 // The Keys controls are not shown with touch_auto (lane L13: no on-screen keyboard to raise).
 bool keys_hidden(int i) { return touch_auto && (i == kKeysToggle || i == kKeysButton); }
+// The column ends above the command bar (issue 55: on a phone, about 410 points tall, it ran over the bar and off
+// the screen): the buttons get less tall as needed, their width and labels as they are, down to 30 points; on a
+// shorter screen still they keep their size and go on in the next column.
+struct ToggleColumn { double w, h, gap, edge; int rows; };
+ToggleColumn toggle_column()
+{
+    const double k = units_per_point();
+    ToggleColumn c = {44 * k, 44 * k, 6 * k, 6 * k, 1};
+    const int count = kToggleCount - (touch_auto ? 1 : 0);
+    float bar_x = 0, bar_y = 0;
+    game_to_window(0, (float)(pic_h - 32), &bar_x, &bar_y);     // the command bar's rows
+    double room = SDL_min((double)bar_y, usable.y + usable.h) - usable.y - c.edge;
+    double pitch = room / count;
+    c.rows = count;
+    if (pitch < c.h + c.gap) {
+        if (pitch >= 34 * k) {
+            c.gap = 4 * k;
+            c.h = pitch - c.gap;
+        } else {
+            c.rows = SDL_max(1, (int)(room / (c.h + c.gap)));
+        }
+    }
+    static int said[4] = {0, 0, 0, 0};
+    int now[4] = {(int)(c.h / k + 0.5), c.rows, (int)(usable.y + c.edge + c.rows * (c.h + c.gap) - c.gap + 0.5), (int)(bar_y + 0.5)};
+    if (memcmp(said, now, sizeof said)) {
+        memcpy(said, now, sizeof said);
+        fprintf(stderr, "host: touch column: %d buttons %d points tall, %d in a column, to %d; the command bar from %d\n", count,
+                now[0], now[1], now[2], now[3]);
+    }
+    return c;
+}
 hostos::Rect toggle_rect(int i)
 {
     const double k = units_per_point();
-    double size = 44 * k, gap = 6 * k, edge = 6 * k;
+    double size = 44 * k, edge = 6 * k;
     if (i == kKeysButton) return keys_rect();
     if (i < 0) return hostos::Rect{usable.x + usable.w - edge - 2 * size, usable.y + edge, 2 * size, size};
     int slot = touch_auto && i > kKeysToggle ? i - 1 : i;     // no gap where Keys is not shown
-    return hostos::Rect{usable.x + edge, usable.y + edge + slot * (size + gap), size, size};
+    const ToggleColumn c = toggle_column();
+    return hostos::Rect{usable.x + c.edge + slot / c.rows * (c.w + c.gap), usable.y + c.edge + slot % c.rows * (c.h + c.gap), c.w, c.h};
 }
 // The drawn controls shown now: the toggles (play), or one floating button (-2, -3).
 int shown_buttons(int *first)

@@ -278,8 +278,7 @@ saved games. Mods come in through **Import Mods...** in the launcher (`.zip` or 
 
 ## 9. Known issues in this preview
 
-- **Android** is maintained by contributors and has had little testing (section 8). On a phone the column of touch
-  buttons in play is taller than the screen: Scatter and Base are out of reach, and Stop covers part of the command bar.
+- **Android** is maintained by contributors and has had little testing (section 8).
 - **No internet play.** Westwood Online is gone, and its button is disabled. The packet router and NAT are not
   supported either.
 - **LAN play** works between several copies on one Mac in tests. Games between separate machines, and between the
