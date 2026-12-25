@@ -17,6 +17,7 @@
 #include "ra2port/win32_port.hpp"
 #include "host_os.hpp"
 #include "touch.hpp"
+#include "touch_icons.hpp"
 
 namespace ra2port { void set_key_state(int vk, bool down); }
 void ra2_enhancements_start();   // platform/sdl/enhancements.cpp
@@ -314,6 +315,20 @@ constexpr int kSkipButton = -2, kKeysButton = -3;
 // run of the app; the iOS glass toolbar has none (it folds itself).
 constexpr int kHideItem = kToggleCount;
 bool column_hidden = false;
+// On Android the buttons are one slim column of icons (issue 56: on a phone the words took two columns); iOS has its glass
+// toolbar, and a Windows or Linux touch screen the words. RA2_NATIVE_TOUCH_ICONS=1/0 decides alone (tests).
+bool touch_icons_on()
+{
+    static const bool on = [] {
+        if (const char *v = getenv("RA2_NATIVE_TOUCH_ICONS")) return atoi(v) != 0;
+#ifdef __ANDROID__
+        return true;
+#else
+        return false;
+#endif
+    }();
+    return on;
+}
 // A mouse is the pointer now (issue 56: a USB mouse on an Android phone; an iPad's): the game's cursor, kept hidden on
 // a touch screen, is shown from the mouse's first move until the next touch.
 bool mouse_in_use = false;
@@ -949,7 +964,8 @@ hostos::Rect keys_rect()
 bool keys_hidden(int i) { return touch_auto && (i == kKeysToggle || i == kKeysButton); }
 // The column ends above the command bar (issue 55: on a phone, about 410 points tall, it ran over the bar and off
 // the screen): the buttons get less tall as needed, their width and labels as they are, down to 30 points; on a
-// shorter screen still they keep their size and go on in the next column.
+// shorter screen still they keep their size and go on in the next column. The icons (touch_icons_on) are square, 38
+// points at most and 24 at least before they go on in the next column.
 struct ToggleColumn { double w, h, gap, edge; int rows; };
 ToggleColumn toggle_column()
 {
@@ -961,7 +977,11 @@ ToggleColumn toggle_column()
     double room = SDL_min((double)bar_y, usable.y + usable.h) - usable.y - c.edge;
     double pitch = room / count;
     c.rows = count;
-    if (pitch < c.h + c.gap) {
+    if (touch_icons_on()) {
+        c.gap = 2 * k;
+        if (pitch < 26 * k) c.rows = SDL_max(1, (int)(room / (26 * k)));
+        c.w = c.h = SDL_clamp(pitch - c.gap, 24 * k, 38 * k);
+    } else if (pitch < c.h + c.gap) {
         if (pitch >= 34 * k) {
             c.gap = 4 * k;
             c.h = pitch - c.gap;
@@ -1005,6 +1025,15 @@ int toggle_at(float wx, float wy)
         int i = first + k;
         if (keys_hidden(i)) continue;
         hostos::Rect r = toggle_rect(i);
+        if (i >= 0 && touch_icons_on()) {       // small buttons: a finger between two, or left of them, counts
+            const ToggleColumn c = toggle_column();
+            if (r.x <= usable.x + c.edge) {
+                r.w += r.x;
+                r.x = 0;
+            }
+            r.w += c.gap;
+            r.h += c.gap;
+        }
         if (wx >= r.x && wx < r.x + r.w && wy >= r.y && wy < r.y + r.h) return i;
     }
     return -1;
@@ -2467,6 +2496,31 @@ void present(const void *pixels, int width, int height, int pitch, int bits)
     if (SDL_IsMainThread() && SDL_GetTicks() - last_present_ms >= 100) present_deferred();
 }
 
+// The touch controls' icons at the size drawn last (touch_icons.hpp), made again after a renderer reset.
+SDL_Texture *icon_textures[touch_icons::kIcons] = {};
+int icon_px = 0;
+void drop_icon_textures()
+{
+    for (SDL_Texture *&t : icon_textures) {
+        if (t) SDL_DestroyTexture(t);
+        t = nullptr;
+    }
+}
+SDL_Texture *icon_texture(int icon, int px)
+{
+    if (px != icon_px) drop_icon_textures();
+    icon_px = px;
+    SDL_Texture *&t = icon_textures[icon];
+    if (t || px <= 0) return t;
+    t = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, px, px);
+    if (!t) return nullptr;
+    const std::vector<uint32_t> argb = touch_icons::draw(icon, px);
+    SDL_UpdateTexture(t, nullptr, argb.data(), px * 4);
+    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(t, SDL_SCALEMODE_NEAREST);      // drawn pixel for pixel
+    return t;
+}
+
 // The touch controls over the picture (Scout1248): the toggles, and while the device
 // is folded a note in place of the game.
 void draw_overlay(float density)
@@ -2490,8 +2544,17 @@ void draw_overlay(float density)
         SDL_FRect box = {(float)(r.x * density), (float)(r.y * density), (float)(r.w * density), (float)(r.h * density)};
         bool on = i == kHideItem ? false : i >= 0 ? toggles[i].on : i == kKeysButton && (toggles[kKeysToggle].on || text_input_on);
         if (on) SDL_SetRenderDrawColor(renderer, 200, 30, 20, 210);
-        else SDL_SetRenderDrawColor(renderer, 0, 0, 0, 150);
+        else SDL_SetRenderDrawColor(renderer, 0, 0, 0, i >= 0 && touch_icons_on() ? 90 : 150);     // the icons: more of the game shows
         SDL_RenderFillRect(renderer, &box);
+        if (i >= 0 && touch_icons_on()) {
+            const int px = (int)(box.w * 0.74f + 0.5f);
+            if (SDL_Texture *t = icon_texture(i == kHideItem && column_hidden ? touch_icons::kShow : i, px)) {
+                SDL_SetTextureColorMod(t, 255, on ? 255 : 215, on ? 255 : 90);
+                SDL_FRect at = {floorf(box.x + (box.w - px) / 2), floorf(box.y + (box.h - px) / 2), (float)px, (float)px};
+                SDL_RenderTexture(renderer, t, nullptr, &at);
+                continue;
+            }
+        }
         SDL_SetRenderDrawColor(renderer, 230, 200, 60, 230);
         SDL_RenderRect(renderer, &box);
         char label[8];
@@ -2741,6 +2804,7 @@ extern "C" void ra2_sdl_host_mode_changed(void)
 // change the size, so that check alone would keep the stale one.
 void drop_picture_textures()
 {
+    drop_icon_textures();
     if (texture) SDL_DestroyTexture(texture);
     texture = nullptr;
     tex_w = tex_h = 0;

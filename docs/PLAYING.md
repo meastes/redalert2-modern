@@ -296,7 +296,24 @@ When a new version is out, the launcher says so, and **Update Now** installs it 
 APK over the old one yourself. Do not uninstall RA2 first: uninstalling deletes the imported files and your
 saved games. Mods come in through **Import Mods...** in the launcher (`.zip` or `.rar`).
 
-In play, **Hide** at the bottom of the touch buttons puts them away and leaves **Show** in its place. A mouse works too:
+In play, the touch buttons stand in a column at the left. From the top:
+
+| Button | Icon | What it does |
+|---|---|---|
+| **Fire** | a sight | While on, a tap attacks what you tap, your own things and the ground too |
+| **Move** | four arrows, up, down and to the sides | While on, a tap moves there, whatever is under it |
+| **Add** | a box with a plus | While on, taps add units to the selection |
+| **Attack-move** | a sight with an arrow | While on, a tap moves there, attacking on the way |
+| **Guard** | a shield | The selected units guard |
+| **Keys** | a keyboard | Shows or hides the on-screen keyboard |
+| **Menu** | three lines | Opens the game's menu, as Esc does |
+| **Stop** | a stop sign | The selected units stop |
+| **Scatter** | four arrows to the corners | The selected units scatter |
+| **Base** | a house | Shows your base |
+| **Hide** | two chevrons | Puts the buttons away and leaves **Show** in their place |
+
+A red button is on until you tap it again; Fire, Move and Attack-move go off after one tap with
+Options → Enhancements → **One-shot orders**. A mouse works too:
 moving it shows the game's cursor, and touching the screen hides it again.
 
 ## 9. Known issues in this preview

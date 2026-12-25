@@ -18,7 +18,7 @@ if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_TOOLCHAIN_FILE AND NOT 
     set(CMAKE_CXX_COMPILER clang++)
   endif()
 endif()
-project(redalert2_modern VERSION 0.1.13 LANGUAGES C CXX ASM)
+project(redalert2_modern VERSION 0.1.14 LANGUAGES C CXX ASM)
 if(APPLE)
   # The host's Apple services (platform/sdl/host_apple.mm). Before SDL's directory, so it sees the language.
   enable_language(OBJCXX)
