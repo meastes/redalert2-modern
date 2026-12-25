@@ -59,6 +59,7 @@ On a Mac with Apple silicon:
 | `packaging/make_release.sh` | `dist/`: the binary release (Mac zip, Windows zip, unsigned iOS .ipa, notes, SHA-256 sums; players: `docs/PLAYING.md`) |
 | `packaging/make_release_linux.sh` | `dist/RA2-linux-x64.tar.gz` and its sums: `ra2yr-native` with both engine shared objects, the desktop installer and icon, README and the notices. Runs on Linux, and only packages what it built there (GLIBC floor asserted) |
 | `packaging/make_release_android.sh` | `dist/RA2-android-arm64.apk` and its sum, signed with the release key (kept outside the repository; the script refuses any other) |
+| `packaging/make_update_manifest.sh` | `dist/UPDATE.txt`, last: the signed list the launcher's updates go by (`packaging/README.md`, Updates) |
 
 **Android is maintained and tested by contributors. The maintainer builds the release and has tried it only in an emulator.**
 

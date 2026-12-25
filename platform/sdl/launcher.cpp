@@ -16,7 +16,8 @@
 // screen's path), key:<return|escape|tab>, folder:<path> (answers
 // the next folder dialog; empty cancels), wait, quit. RA2_NATIVE_LAUNCHER_DUMP=<prefix> writes the screen (its real
 // pixels) to <prefix>-<n>.bmp before each action and when the launcher ends. RA2_NATIVE_LAUNCHER_BACKDROP=0 leaves
-// the game's backdrop out (the fallback is drawn).
+// the game's backdrop out (the fallback is drawn). The updates (updater.hpp; yr/tests/launcher_update.py): click:update,
+// click:whatsnew, click:updates; until:<available|note> waits.
 #include "launcher.hpp"
 
 #include <SDL3/SDL.h>
@@ -32,6 +33,7 @@
 #include "game_files.hpp"
 #include "launcher_art.hpp"
 #include "launcher_text.hpp"
+#include "updater.hpp"
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
@@ -140,6 +142,7 @@ public:
         : preferred_(preferred), data_dir_(data_dir), settings_(settings), settings_path_(settings_path)
     {
         always_ = settings_.get("launcher") == "0";
+        updates_ = settings_.get("check_updates") != "0";
         SDL_SetAtomicInt(&pick_.done, 0);
         static int shows = 0;     // each showing takes its own part of the script ('|' between them)
         int show = shows++;
@@ -173,6 +176,9 @@ public:
                  : status_[1 - preferred_].available ? (preferred_ == RA2_ENGINE_YR ? "ra2" : "yr")
                  : LAUNCHER_IMPORTS ? "import" : "change";
         fprintf(stderr, "launcher: shown (%s)\n", LAUNCHER_IMPORTS ? "imported game files" : data_dir_.empty() ? "no game folder" : data_dir_.c_str());
+        // Updates (updater.hpp): asked for once per process, never by a scripted run unless its test stands in for GitHub.
+        test_updates_ = getenv("RA2_NATIVE_UPDATE_SOURCE") != nullptr;
+        if (updates_ && (script_.empty() || test_updates_)) updater::check();
         int frame = 0;
         while (result_ == -2) {
             SDL_Event e;
@@ -181,6 +187,7 @@ public:
                 while (SDL_PollEvent(&e)) handle(e);
             }
             if (picking_ && SDL_GetAtomicInt(&pick_.done)) finish_pick();
+            update_ = updates_ ? updater::status() : updater::Status();
             draw();
             ++frame;
             if (!script_.empty() && !picking_ && frame % 6 == 0) {
@@ -190,6 +197,8 @@ public:
                 scripted(action);
             }
             SDL_RenderPresent(renderer_);
+            if (frame == 2) updater::launcher_shown();
+            if (update_.phase == updater::Phase::ready) install_update();
         }
         draw();
         dump();
@@ -218,6 +227,9 @@ private:
     Tone folder_tone_ = dim;
     bool always_ = false;
     bool folder_changed_ = false;
+    bool updates_ = true;       // "Check for updates" (check_updates in the settings)
+    bool test_updates_ = false;
+    updater::Status update_;
     std::string focus_, hover_, pressed_;
     std::vector<Button> buttons_;
     std::vector<std::string> script_;
@@ -512,12 +524,39 @@ private:
             check();
         } else if (id == "always") {
             always_ = !always_;
+        } else if (id == "updates") {
+            updates_ = !updates_;
+            settings_.set("check_updates", updates_ ? "1" : "0");
+            if (updates_) updater::check();
+        } else if (id == "update") {
+            updater::start();
+        } else if (id == "whatsnew") {
+            std::string url = updater::page_url();
+            bool ok = test_updates_ || SDL_OpenURL(url.c_str());
+            fprintf(stderr, "launcher: release page %s: %s\n", url.c_str(), ok ? "opened" : SDL_GetError());
         } else if (id == "settings") {
             open_settings_folder();
         } else if (id == "quit") {
             fprintf(stderr, "launcher: quit\n");
             result_ = -1;
         }
+    }
+
+    // The new version is unpacked: into place, and this process ends once the new launcher is on the screen.
+    void install_update()
+    {
+#if !LAUNCHER_IMPORTS
+        SDL_HideWindow(window_);
+#endif
+        bool gone = updater::replace([](void *) { SDL_PumpEvents(); }, nullptr);
+        if (gone) {
+            result_ = -1;
+            return;
+        }
+#if !LAUNCHER_IMPORTS
+        SDL_ShowWindow(window_);
+        SDL_RaiseWindow(window_);
+#endif
     }
 
     const Button *at(float x, float y) const
@@ -673,6 +712,14 @@ private:
             fprintf(stderr, "launcher: script: no button %s\n", id.c_str());
         } else if (action == "quit") {
             press("quit");
+        } else if (!action.compare(0, 6, "until:")) {
+            // Again on the next turn until the update has come this far (available, or a note after a try).
+            updater::Status s = updater::status();
+            std::string want = action.substr(6);
+            bool there = want == "available" ? s.phase == updater::Phase::available
+                         : want == "note" ? s.phase == updater::Phase::available && !s.note.empty() : true;
+            if (!there) script_.insert(script_.begin(), action);
+            else fprintf(stderr, "launcher: update %s %s: %s\n", s.version.c_str(), s.can_install ? "can be installed" : "page only", s.note.c_str());
         } else if (!action.compare(0, 4, "key:")) {
             std::string name = action.substr(4);
             SDL_Event e = {};
@@ -1047,6 +1094,8 @@ private:
         small_button("quit", x + cw - qw, fy, "Quit", true);
 #endif
 
+        draw_updates(ax + 2.4f * em, ay + ah - pad_b, px0 - (ax + 2.4f * em) - 2 * em);
+
         // The disclaimer, top left.
         float lsize = 0.78f * em;
         float lx = ax + 2.4f * em, lw = fminf(28 * lsize, px0 - lx - 2 * em);
@@ -1056,6 +1105,60 @@ private:
             for (size_t i = 0; i < legal.size(); ++i)
                 text(Font::ui, lsize, lx, ay + 1.6f * em + i * lsize * 1.35f, legal[i], rgb(0xf2f2ee, 0.6f));
         }
+    }
+
+    // A box and its label: one button. Returns the row's height.
+    float tick_box(std::string const &id, float x, float y, float size, std::string const &label, bool ticked)
+    {
+        SDL_FRect row = {x, y, size * 1.6f + text_->width(Font::ui, size, label), size * 1.3f};
+        buttons_.push_back({id, row, true});
+        bool hot = hover_ == id;
+        SDL_FRect b = {x, y + 0.15f * size, size, size};
+        fill(b, ticked ? kRed : rgb(0x3a424d, hot ? 0.9f : 0.6f));
+        stroke({{b.x, b.y}, {b.x + b.w, b.y}, {b.x + b.w, b.y + b.h}, {b.x, b.y + b.h}}, true, 0.08f * size, ticked ? kRed : hot ? kFg : kEdge);
+        if (ticked)
+            stroke({{b.x + 0.22f * size, b.y + 0.52f * size}, {b.x + 0.42f * size, b.y + 0.72f * size}, {b.x + 0.8f * size, b.y + 0.28f * size}},
+                   false, 0.13f * size, kFg);
+        text(Font::ui, size, x + 1.6f * size, y, label, hot ? kFg : rgb(0xf2f2ee, 0.75f));
+        if (keyboard_ && focus_ == id) focus_ring(row);
+        return row.h;
+    }
+
+    // Bottom left, over the backdrop: "Check for updates", and above it a card when a newer version is out.
+    void draw_updates(float x, float bottom, float w)
+    {
+        float em = em_, size = 0.8f * em, line = size * 1.35f;
+        if (w < 14 * em) return;        // (no room beside the panel)
+        float y = bottom - size * 1.3f;
+        tick_box("updates", x, y, size, "Check for updates", updates_);
+        if (update_.phase == updater::Phase::idle) return;
+        w = fminf(w, 26 * em);
+        float pad = 0.9f * em, inner = w - 2 * pad, title = 1.05f * em;
+        std::string busy = update_.phase == updater::Phase::downloading ? "Downloading: " + std::to_string(update_.percent) + "%"
+                           : update_.phase == updater::Phase::ready ? "Installing. RA2 will start again\xE2\x80\xA6"
+                           : update_.phase == updater::Phase::confirming ? "Android will ask you to confirm the update." : "";
+        std::vector<std::string> lines = wrap(Font::ui, size, !busy.empty() ? busy : std::string("You have ") + updater::current_version() + ".", inner);
+        size_t first = lines.size();
+        if (busy.empty() && !update_.note.empty())
+            for (std::string const &l : wrap(Font::ui, size, update_.note, inner)) lines.push_back(l);
+        bool buttons = busy.empty(), bar = update_.phase == updater::Phase::downloading;
+        float h = 2 * pad + title * 1.35f + lines.size() * line + (buttons ? 0.6f * em + small_button_height() : bar ? 0.9f * em : 0);
+        SDL_FRect card = {x, y - 0.9f * em - h, w, h};
+        polygon({{card.x, card.y}, {card.x + w, card.y}, {card.x + w, card.y + h}, {card.x, card.y + h}}, rgb(0x14171c, 0.92f), rgb(0x0c0e11, 0.96f), card.y, card.y + h);
+        fill({card.x, card.y, 0.2f * em, h}, kRed);
+        float tx = x + pad, ty = card.y + pad;
+        text(Font::display, title, tx, ty, "RA2 " + update_.version + " IS AVAILABLE", kFg, 0.06f);
+        ty += title * 1.35f;
+        for (size_t i = 0; i < lines.size(); ++i, ty += line) text(Font::ui, size, tx, ty, lines[i], i < first ? kDim : kWarn);
+        if (bar) {
+            ty += 0.45f * em;
+            fill({tx, ty, inner, 0.3f * em}, kSteelHi);
+            fill({tx, ty, inner * update_.percent / 100.0f, 0.3f * em}, kRed);
+        }
+        if (!buttons) return;
+        ty += 0.6f * em;
+        if (update_.can_install) tx += small_button("update", tx, ty, "Update Now", true, true) + 0.5f * em;
+        small_button("whatsnew", tx, ty, update_.can_install ? "What's New" : "Open Download Page", true, !update_.can_install);
     }
 
     void dump()

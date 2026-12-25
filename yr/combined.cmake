@@ -73,8 +73,28 @@ set(ra2_launcher_sources "${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/launcher.cpp"
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/launcher_fonts.c" PROPERTIES
   COMPILE_OPTIONS "--embed-dir=${ra2_launcher_assets}"
   OBJECT_DEPENDS "${ra2_launcher_assets}/Oxanium-Bold.ttf;${ra2_launcher_assets}/Oxanium-SemiBold.ttf;${ra2_launcher_assets}/IBMPlexSans-Regular.ttf;${ra2_launcher_assets}/IBMPlexMono-Regular.ttf")
+# Its updates (platform/sdl/updater.cpp): the system's own HTTPS and signature check, one file per system.
+list(APPEND ra2_launcher_sources "${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/updater.cpp")
+set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/updater.cpp" PROPERTIES
+  COMPILE_DEFINITIONS "RA2_APP_VERSION=\"${PROJECT_VERSION}\"")
+set(ra2_launcher_libraries "")
+if(APPLE)
+  list(APPEND ra2_launcher_sources "${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/update_apple.mm")
+  set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl/update_apple.mm" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  set(ra2_launcher_libraries "-framework Foundation" "-framework Security")
+elseif(WIN32)
+  list(APPEND ra2_launcher_sources "${CMAKE_CURRENT_SOURCE_DIR}/platform/win/update_win.cpp" ${ra2_zlib_sources})
+  set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/platform/win/update_win.cpp" PROPERTIES
+    INCLUDE_DIRECTORIES "${ra2_zlib_include}")
+  set(ra2_launcher_libraries winhttp bcrypt)
+elseif(RA2_ANDROID)
+  list(APPEND ra2_launcher_sources "${CMAKE_CURRENT_SOURCE_DIR}/platform/android/update_android.cpp")
+else()
+  list(APPEND ra2_launcher_sources "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/update_linux.cpp")
+endif()
 function(ra2_thin_host_launcher target)
   target_sources(${target} PRIVATE ${ra2_launcher_sources})
+  target_link_libraries(${target} PRIVATE ${ra2_launcher_libraries})
   target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/port/include" "${CMAKE_CURRENT_SOURCE_DIR}/platform/sdl")
   # stb_truetype.h for launcher_text.cpp alone (a -isystem folder holding nothing else of ours).
   target_include_directories(${target} SYSTEM PRIVATE "${ra2_launcher_assets}")
@@ -230,6 +250,13 @@ add_test(NAME one-game-launcher COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURR
          --binary $<TARGET_FILE:ra2yr-native> --data-dir "${RA2_NATIVE_YR_DATA_DIR}"
          --game-exe "${RA2_NATIVE_CENSUS_GAME_EXE}" --work "${CMAKE_CURRENT_BINARY_DIR}/one-game-launcher")
 set_tests_properties(one-game-launcher PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+# ctest one-game-launcher-update: the launcher's updates (platform/sdl/updater.cpp) on copies of this build's app, from a
+# folder that stands in for GitHub (yr/tests/launcher_update.py). Needs no game and no network.
+if(NOT RA2_ANDROID)
+  add_test(NAME one-game-launcher-update COMMAND "${Python3_EXECUTABLE}" -B "${CMAKE_CURRENT_SOURCE_DIR}/yr/tests/launcher_update.py"
+           --binary $<TARGET_FILE:ra2yr-native> --work "${CMAKE_CURRENT_BINARY_DIR}/one-game-launcher-update")
+  set_tests_properties(one-game-launcher-update PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
+endif()
 # ctest one-game-toggle (lane Y5): start -> the RA2 main menu -> toggle -> the YR main menu (no
 # start-up movie) -> toggle -> the RA2 main menu, then a skirmish started in each game after a
 # swap; the selection kept in the settings; no game process left (yr/tests/one_game_toggle.py).

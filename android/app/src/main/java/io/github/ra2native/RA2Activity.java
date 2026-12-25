@@ -118,6 +118,17 @@ public class RA2Activity extends SDLActivity {
         return r;
     }
 
+    // The launcher's updates (platform/android/update_android.cpp): RA2Update's, reached through the activity's class.
+    public static Object updateOpen(String url) { return RA2Update.open(url); }
+    public static byte[] updateRead(InputStream in) { return RA2Update.read(in); }
+    public static void updateClose(InputStream in) { RA2Update.close(in); }
+    public static boolean updateVerify(byte[] key, byte[] signature, byte[] data) { return RA2Update.verify(key, signature, data); }
+    public static String updateInstall(String path) {
+        final SDLActivity activity = mSingleton;
+        return activity == null ? "the app is closing" : RA2Update.install(activity, path);
+    }
+    public static String updateAnswer() { return RA2Update.answer(); }
+
     // From the game's thread (host_android.cpp): shows the picker; the answer comes back through nativeFolderChosen.
     public static boolean pickFolder(String destination, long pick, long finisher) {
         final SDLActivity activity = mSingleton;

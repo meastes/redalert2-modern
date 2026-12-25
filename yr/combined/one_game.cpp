@@ -87,6 +87,7 @@
 
 #include "../../platform/sdl/engine_api.h"
 #include "../../platform/sdl/launcher.hpp"
+#include "../../platform/sdl/updater.hpp"
 #if RA2_NATIVE_ONE_EXECUTABLE
 #include <mach-o/getsect.h>
 #include <mach-o/ldsyms.h>
@@ -679,6 +680,7 @@ int main(int argc, char **argv)
         }
     }
     args.push_back(nullptr);
+    updater::set_arguments(argc, argv);     // (what a new version is started with)
     // The settings are the app's; a test run keeps its hands off the user's unless it names a file.
     bool persist = !test_run || (getenv("RA2_NATIVE_SETTINGS") && *getenv("RA2_NATIVE_SETTINGS"));
     // The launcher (lane P106): the game folder the engines would use (--data-dir, RA2_DATA_DIR, the
