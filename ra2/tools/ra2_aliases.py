@@ -23,7 +23,6 @@ identical-code folding or the rebuild's two names left them. The rest stay traps
 """
 import argparse
 import re
-import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path

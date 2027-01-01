@@ -42,7 +42,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'tests'))
 sys.path.insert(0, os.path.join(HERE, '..', 'tools'))
 import game_process  # noqa: E402
-import mission_soak  # noqa: E402
 import ra2_step  # noqa: E402
 import wine as winehost  # noqa: E402
 
