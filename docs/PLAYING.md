@@ -125,7 +125,7 @@ closes, keeping your comments and the order of the lines. Keys you leave out tak
 | `fullscreen` | `0`, `1` | Fullscreen at start (also Options › Enhancements, or Cmd+Return / Alt+Return). |
 | `mod` | a folder name | The mod in use (Options › Enhancements › Mod). Empty: none. |
 | `lan` | `1` (default), `0` | `0` turns off the Network (LAN) button's lobby. |
-| `enh_vsync`, `enh_scaling`, `enh_uisize`, `enh_mapzoom`, `enh_menufill`, `enh_queuefive`, `enh_controls`, `enh_zoomgestures`, `enh_hdvehicles` | as on the page | The rows of Options › Enhancements. Change them there; the page checks the values. |
+| `enh_vsync`, `enh_scaling`, `enh_uisize`, `enh_mapzoom`, `enh_menufill`, `enh_queuefive`, `enh_controls`, `enh_zoomgestures`, `enh_hdvehicles` | as on the page | The rows of Options › Enhancements. Change them there; the page checks the values. On Android vertical sync is `enh_vsync_android`, on by default. |
 | `install_id` | 8 hex digits | This installation's random id, made once. Leave it alone. |
 
 Command-line options (Windows shortcuts, `open -a RA2 --args ...` on the Mac): `--game=ra2` or `--game=yr` starts

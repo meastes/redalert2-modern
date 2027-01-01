@@ -57,12 +57,23 @@ struct Row {
     bool preset;                       // set by the presets (fullscreen is a choice they leave alone)
 };
 
+// Vertical sync on Android (issue 57): on by default and in the Original preset too. Android's compositor never shows a
+// torn picture, so off looks no different there, and on a OnePlus Open the pictures sent without waiting for the display
+// did not reach the screen for seconds at a time.
+#ifdef __ANDROID__
+#define RA2_VSYNC_ORIGINAL "on"
+#define RA2_VSYNC_HELP "Draw in step with the display. Off: the picture can freeze on some phones."
+#else
+#define RA2_VSYNC_ORIGINAL "off"
+#define RA2_VSYNC_HELP "Draw in step with the display to avoid tearing."
+#endif
+
 const std::vector<Row> &rows()
 {
     static const std::vector<Row> r = {
         {"fullscreen", "Fullscreen", "Fill the screen (also " RA2_FULLSCREEN_KEYS ").",
          {"off", "on"}, {"Off", "On"}, false},
-        {"vsync", "Vertical sync", "Draw in step with the display to avoid tearing.",
+        {"vsync", "Vertical sync", RA2_VSYNC_HELP,
          {"off", "on"}, {"Off", "On"}, true},
         {"uisize", "Game interface size", "The sidebar in play, larger than the map. From the next game.",
          {"1", "1.25", "1.5", "2"}, {"1x", "1.25x", "1.5x", "2x"}, true},
@@ -138,7 +149,7 @@ const std::vector<Row> &rows()
 
 const std::map<std::string, std::string> &preset_values(bool enhanced)
 {
-    static const std::map<std::string, std::string> original = {{"vsync", "off"}, {"scaling", "sharp"}, {"uisize", "1"}, {"mapzoom", "1"},
+    static const std::map<std::string, std::string> original = {{"vsync", RA2_VSYNC_ORIGINAL}, {"scaling", "sharp"}, {"uisize", "1"}, {"mapzoom", "1"},
                                                                          {"menufill", "off"}, {"queuefive", "off"},
                                                                          {"controls", "classic"}, {"hdvehicles", "off"},
                                                                          {"zoomgestures", "off"},
@@ -197,7 +208,19 @@ const std::string &default_value(const Row &r)
     static const std::string on = "on";
     if (std::string(r.key) == "zoomgestures") return on;
 #endif
+    static const std::string vsync = RA2_VSYNC_ORIGINAL;
+    if (std::string(r.key) == "vsync") return vsync;
     return r.values[0];
+}
+
+// A row's name in the settings. Android's vertical sync has one of its own since 0.1.15: accepting the page saves every
+// row, so an "off" from before was mostly the old default and not the player's choice.
+std::string store_key(const Row &r)
+{
+#ifdef __ANDROID__
+    if (std::string(r.key) == "vsync") return "enh_vsync_android";
+#endif
+    return std::string("enh_") + r.key;
 }
 
 bool valid(const Row &r, const std::string &v)
@@ -236,7 +259,7 @@ void load()
     for (const Row &r : rows()) current[r.key] = default_value(r);
     if (store_get)
         for (const Row &r : rows())
-            if (r.preset) set_value(current, r.key, store_get((std::string("enh_") + r.key).c_str()));
+            if (r.preset) set_value(current, r.key, store_get(store_key(r).c_str()));
     if (const char *env = getenv("RA2_NATIVE_ENHANCEMENTS")) {    // tests: one run, not saved
         std::string s = env;
         size_t at = 0;
@@ -869,7 +892,7 @@ static void ra2_enh_accept_page(void)
     if (!ra2_host_touch() && full != ra2_host_is_fullscreen()) ra2_host_set_fullscreen(full);
     if (store_set)
         for (const Row &r : rows())
-            if (r.preset) store_set((std::string("enh_") + r.key).c_str(), current[r.key].c_str());
+            if (r.preset) store_set(store_key(r).c_str(), current[r.key].c_str());
     fprintf(stderr, "enhancements: accepted vsync %s, scaling %s, interface %sx, map zoom %sx, menu fill %s, queue five %s, controls %s, fullscreen %s\n",
             current["vsync"].c_str(), current["scaling"].c_str(), current["uisize"].c_str(), current["mapzoom"].c_str(),
             current["menufill"].c_str(), current["queuefive"].c_str(), current["controls"].c_str(), full ? "on" : "off");

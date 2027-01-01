@@ -1054,6 +1054,8 @@ void *create_window(const char *title, int width, int height)
         else window = SDL_CreateWindow(title, width, height, SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE);
         renderer = window ? SDL_CreateRenderer(window, nullptr) : nullptr;
         if (renderer) ra2_enhancements_start();     // the saved enhancement settings (off by default)
+        // A new renderer starts without vertical sync, and ra2_host_set_vsync skips a setting that did not change.
+        if (renderer) SDL_SetRenderVSync(renderer, picture_vsync ? 1 : 0);
         if (window) {
             SDL_SetWindowMinimumSize(window, 320, 240);
             fit_window(width, height);
@@ -3238,7 +3240,15 @@ void present_now(const void *pixels, int width, int height, int pitch)
             }
         }
     }
-    SDL_RenderPresent(renderer);
+    if (!SDL_RenderPresent(renderer)) {     // (issue 57) said at most every 5 s
+        static Uint64 said_ms = 0;
+        static unsigned failed = 0;
+        ++failed;
+        if (!said_ms || SDL_GetTicks() - said_ms >= 5000) {
+            said_ms = SDL_GetTicks();
+            fprintf(stderr, "host: the picture could not be shown (%u so far): %s\n", failed, SDL_GetError());
+        }
+    }
 }
 
 // The last picture again (a toggle changed, the layout moved, folded).

@@ -278,6 +278,9 @@ private:
         else window_ = SDL_CreateWindow("RA2", 800, 600, SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_RESIZABLE);
 #endif
         renderer_ = window_ ? SDL_CreateRenderer(window_, nullptr) : nullptr;
+#ifdef __ANDROID__
+        if (renderer_) SDL_SetRenderVSync(renderer_, 1);     // as the games' (issue 57, enhancements.cpp)
+#endif
         if (!renderer_) {
             fprintf(stderr, "launcher: no window (%s): starting %s\n", SDL_GetError(), game_name(preferred_));
             if (window_) SDL_DestroyWindow(window_);
